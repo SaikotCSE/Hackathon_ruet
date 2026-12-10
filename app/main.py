@@ -55,12 +55,13 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Night Watch", lifespan=lifespan)
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/healthz", methods=["GET", "HEAD"])   # Render's default health-check path
 async def health():
     return {"status": "ok"}
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {"status": "ok", "service": "night-watch"}
 
