@@ -49,5 +49,29 @@ r = build_rule({"when": {"fact": "f.failed_logins_25m", "op": "gte", "value": 2.
                 "decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": True, "stop": False},
                "If ..., hold it as an account takeover and keep checking the rest.")
 assert r.when == {"fact": "f.failed_25m", "op": "gte", "value": 2} and r.freeze is False, r
+
+# Failover cooldowns: a rejected key is benched for an hour, an overloaded model for seconds.
+import time  # noqa: E402
+from app import compiler  # noqa: E402
+
+
+class FakeAPIError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(f"{code} {msg}")
+        self.code = code
+
+
+for err, lo, hi in [(FakeAPIError(403, "PERMISSION_DENIED. The Gemini API free tier is not available"), 3500, 3700),
+                    (FakeAPIError(400, "INVALID_ARGUMENT. API key not valid. API_KEY_INVALID"), 3500, 3700),
+                    (FakeAPIError(404, "NOT_FOUND. model is no longer available"), 21000, 22000),
+                    (FakeAPIError(429, "RESOURCE_EXHAUSTED"), 25, 35),
+                    (FakeAPIError(503, "UNAVAILABLE. high demand"), 3, 7),
+                    (TimeoutError(), 3, 7)]:
+    route = ("m", f"k{err!r}")
+    compiler._penalise(route, err)
+    wait = compiler._COOL[route] - time.monotonic()
+    if not lo <= wait <= hi:
+        fails += 1
+        print("FAIL cooldown", err, round(wait))
 print("unit tests:", "ALL PASSED" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

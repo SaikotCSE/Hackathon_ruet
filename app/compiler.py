@@ -254,9 +254,16 @@ def _routes() -> list[tuple[str, Optional[str]]]:
     return ready + cooling
 
 
+_KEY_REJECTED = ("PERMISSION_DENIED", "UNAUTHENTICATED", "API_KEY_INVALID", "API key not valid",
+                 "API key expired", "free tier is not available")
+
+
 def _penalise(route: tuple, err: Exception) -> None:
     msg = str(err)
-    if "404" in msg or "NOT_FOUND" in msg or "no longer available" in msg:
+    code = getattr(err, "code", None)
+    if code in (401, 403) or any(s in msg for s in _KEY_REJECTED):
+        wait = 3600.0                             # key rejected (no access / billing / invalid)
+    elif code == 404 or "NOT_FOUND" in msg or "no longer available" in msg:
         wait = 6 * 3600.0                         # model not available for this key
     elif "429" in msg or "RESOURCE_EXHAUSTED" in msg:
         n = _STRIKES[route] = _STRIKES.get(route, 0) + 1
