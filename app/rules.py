@@ -96,17 +96,18 @@ def eval_cond(node: dict, ctx: FactContext) -> bool:
 def combine(matched: list, default: dict) -> tuple[str, list, bool]:
     """Final decision, reason codes and freeze flag from the matched rules.
 
-    The spec does not say how several matched rules combine. Assumption: the
-    most severe decision wins (DECLINE > HOLD > APPROVE); reason codes are the
-    matched rules' reasons in evaluation order, de-duplicated, NONE dropped
-    unless it is the only one.
+    Organisers' clarification (10 Dec): the strictest matched decision wins
+    (DECLINE > HOLD > APPROVE), and reason_codes holds only the reasons of the
+    matched rules whose decision is that winning decision, in evaluation order
+    (de-duplicated; NONE only when nothing else applies). matched_rules still
+    lists every matched rule.
     """
     if not matched:
         return default.get("decision", "APPROVE"), [default.get("reason", "NONE")], False
     decision = max((r.decision for _, r in matched), key=lambda d: SEVERITY[d])
     codes: list = []
     for _, r in matched:
-        if r.reason not in codes:
+        if r.decision == decision and r.reason not in codes:
             codes.append(r.reason)
     codes = [c for c in codes if c != "NONE"] or ["NONE"]
     freeze = any(r.decision == "DECLINE" and r.freeze for _, r in matched)

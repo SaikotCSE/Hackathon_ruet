@@ -50,6 +50,32 @@ r = build_rule({"when": {"fact": "f.failed_logins_25m", "op": "gte", "value": 2.
                "If ..., hold it as an account takeover and keep checking the rest.")
 assert r.when == {"fact": "f.failed_25m", "op": "gte", "value": 2} and r.freeze is False, r
 
+# Several matched rules (organisers' clarification): strictest decision wins; reason_codes only
+# from matched rules with the winning decision, in evaluation order; matched_rules keeps all.
+from app.rules import CompiledRule, combine  # noqa: E402
+
+
+def _r(decision, reason, freeze=False):
+    return CompiledRule(when={}, decision=decision, reason=reason, freeze=freeze, stop=False)
+
+
+DEFAULT = {"decision": "APPROVE", "reason": "NONE"}
+for matched, want in [
+    ([("R1", _r("HOLD", "ACCOUNT_TAKEOVER")), ("R2", _r("DECLINE", "MULE_ACTIVITY", True)),
+      ("R3", _r("HOLD", "SIM_SWAP_RISK")), ("R4", _r("DECLINE", "NONE"))],
+     ("DECLINE", ["MULE_ACTIVITY"], True)),
+    ([("R1", _r("APPROVE", "NONE")), ("R2", _r("HOLD", "ACCOUNT_TAKEOVER"))], ("HOLD", ["ACCOUNT_TAKEOVER"], False)),
+    ([("R1", _r("HOLD", "ACCOUNT_TAKEOVER", True)), ("R2", _r("DECLINE", "MULE_ACTIVITY"))],
+     ("DECLINE", ["MULE_ACTIVITY"], False)),
+    ([("R1", _r("DECLINE", "B")), ("R2", _r("DECLINE", "A")), ("R3", _r("DECLINE", "B"))], ("DECLINE", ["B", "A"], False)),
+    ([("R1", _r("APPROVE", "NONE"))], ("APPROVE", ["NONE"], False)),
+    ([], ("APPROVE", ["NONE"], False)),
+]:
+    got = combine(matched, DEFAULT)
+    if got != (want[0], want[1], want[2]):
+        fails += 1
+        print("FAIL combine", [m[0] for m in matched], got, "want", want)
+
 # Failover cooldowns: a rejected key is benched for an hour, an overloaded model for seconds.
 import time  # noqa: E402
 from app import compiler  # noqa: E402

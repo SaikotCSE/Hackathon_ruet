@@ -26,7 +26,7 @@ POST /decide ─► validate.py ─► session.py (ordering) ─► engine.py (p
 | Module | Responsibility |
 |---|---|
 | `app/validate.py` | Strict schema checks → `MALFORMED_JSON`, `MISSING_FIELD`, `INVALID_FIELD`, `UNKNOWN_TYPE`, `UNKNOWN_SESSION`, `UNKNOWN_ACCOUNT`. Invalid events change no state. |
-| `app/session.py` | Per-night state. Events are applied strictly in `seq` order; an out-of-order event waits for the missing one up to `gap_timeout_ms`, then the gap is given up (a late copy gets `409 STALE_SEQ`). Duplicates replay the stored response; a different payload for a known seq gets `409 PAYLOAD_MISMATCH`. |
+| `app/session.py` | Per-night state. Events are applied strictly in `seq` order; an out-of-order event waits for the missing one up to `gap_timeout_ms`, then the gap is given up (a late copy gets `409 STALE_SEQ`). Duplicates (same `session_id`, `seq` and payload; only `received_at` may differ) replay the stored response; a different payload for a known seq gets `409 PAYLOAD_MISMATCH`. |
 | `app/engine.py` | The decision pipeline of §10.2: money in → frozen → funds → rules → hold capacity (per Dhaka hour) → freeze → apply. Analyst verdicts release/capture holds and mark confirmed-fraud payees. |
 | `app/rules.py` | Condition evaluator with the exact operator semantics of Rule Language §1.4 (missing/type mismatch → false, booleans are not numbers, NFC + lower-case `contains_any`), rule ordering, `facts` output. |
 | `app/features.py` | All built-in facts and every `f.*` feature of the keyword table, each defined by one spec row (kind, event types, filter, key, window, includes-current). |
@@ -36,7 +36,7 @@ POST /decide ─► validate.py ─► session.py (ordering) ─► engine.py (p
 - **Compile once, reuse forever.** Rule texts are cached by exact text, so the same text always yields the same rule (deterministic answers, few LLM calls). Compilation starts the moment a ruleset arrives, even if it arrived out of order.
 - **Never 422.** The expected answer to a valid `SESSION_START`/`RULES_UPDATE` is always the ACK; a rule that cannot be compiled simply never matches instead of discarding the whole ruleset.
 - **Bounded latency.** Every request is answered well inside the 8 s limit: gap waits are ≤ `gap_timeout_ms`, and rule evaluation waits for a pending compile at most ~6 s.
-- **Multiple matching rules** (not specified by the statement): the most severe decision wins (DECLINE > HOLD > APPROVE); `reason_codes` are the matched rules' reasons in evaluation order, de-duplicated, `NONE` only when nothing else applies. Implemented in one function (`rules.combine`).
+- **Multiple matching rules** (organisers' clarification, 10 Dec): the strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` holds only the reasons of the matched rules whose decision is the winning one, in evaluation order (de-duplicated, `NONE` only when nothing else applies); `matched_rules` lists every matched rule. Implemented in one function (`rules.combine`).
 - **Single process, in-memory state**, one async event loop; nights are fully isolated by `session_id`.
 
 ## Run locally
