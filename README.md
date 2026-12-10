@@ -34,9 +34,11 @@ POST /decide ─► validate.py ─► session.py (ordering) ─► engine.py (p
 
 ### Design decisions
 - **Compile once, reuse forever.** Rule texts are cached by exact text, so the same text always yields the same rule (deterministic answers, few LLM calls). Compilation starts the moment a ruleset arrives, even if it arrived out of order.
+- **Official rules pre-loaded.** The compiled rules published by the organisers (Rule Language examples / Night 0) are loaded at startup from `app/official_rules.json`, so those texts are answered instantly without an LLM call.
+- **Failed compiles are retried.** If a compile gives up (LLM outage or quota), the text is not cached as failed: the next ruleset containing it compiles it again.
 - **Never 422.** The expected answer to a valid `SESSION_START`/`RULES_UPDATE` is always the ACK; a rule that cannot be compiled simply never matches instead of discarding the whole ruleset.
 - **Bounded latency.** Every request is answered well inside the 8 s limit: gap waits are ≤ `gap_timeout_ms`, and rule evaluation waits for a pending compile at most ~6 s.
-- **Multiple matching rules** (organisers' clarification, 10 Dec): the strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` holds only the reasons of the matched rules whose decision is the winning one, in evaluation order (de-duplicated, `NONE` only when nothing else applies); `matched_rules` lists every matched rule. Implemented in one function (`rules.combine`).
+- **Multiple matching rules** (organisers' clarification, 10 Dec): the strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` holds only the reasons of the matched rules whose decision is the winning one, in evaluation order (de-duplicated, `NONE` only when there is no other code, as the organisers clarified); `matched_rules` lists every matched rule. Implemented in one function (`rules.combine`).
 - **Single process, in-memory state**, one async event loop; nights are fully isolated by `session_id`.
 
 ## Run locally

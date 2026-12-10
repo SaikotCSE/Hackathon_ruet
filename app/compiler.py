@@ -113,6 +113,8 @@ _NEW: list[str] = []
 
 def _future_for(text: str) -> asyncio.Future:
     fut = _CACHE.get(text)
+    if fut is not None and fut.done() and not fut.cancelled() and fut.result() is None:
+        fut = None          # an earlier compile gave up (outage/quota): try again for this ruleset
     if fut is None:
         fut = asyncio.get_running_loop().create_future()
         _CACHE[text] = fut
@@ -276,7 +278,7 @@ def _penalise(route: tuple, err: Exception) -> None:
 async def _one(route: tuple, user: str) -> str:
     global _SEM
     if _SEM is None:
-        _SEM = asyncio.Semaphore(int(os.environ.get("COMPILE_CONCURRENCY", "12")))
+        _SEM = asyncio.Semaphore(int(os.environ.get("COMPILE_CONCURRENCY", "32")))
     model, key = route
     async with _SEM:
         t0 = time.monotonic()

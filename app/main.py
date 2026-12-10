@@ -37,8 +37,9 @@ async def _keep_alive(url: str) -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
-    seed_file = os.environ.get("NW_SEED_FILE")
-    if seed_file:   # local testing only: pre-compiled rules, no LLM
+    official = os.path.join(os.path.dirname(__file__), "official_rules.json")
+    seed_file = ",".join(p for p in (official, os.environ.get("NW_SEED_FILE")) if p)
+    if seed_file:   # official compiled rules from the docs; NW_SEED_FILE adds local test rules
         for path in seed_file.split(","):
             with open(path, encoding="utf-8") as fh:
                 for entry in json.load(fh):

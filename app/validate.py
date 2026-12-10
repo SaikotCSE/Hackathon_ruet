@@ -182,10 +182,11 @@ def parse_body(raw: bytes) -> dict:
 
 
 def canonical(ev: dict) -> str:
-    """Identity of a delivery for duplicate detection: listed fields minus received_at."""
-    keep = {"session_id", "seq", "type", "ts"} | {f[0] for f in SPEC.get(ev.get("type"), [])}
-    return json.dumps({k: v for k, v in ev.items() if k in keep}, sort_keys=True,
-                      ensure_ascii=False, separators=(",", ":"))
+    """Identity of a delivery for duplicate detection: the whole payload except received_at
+    (organisers' clarification: a duplicate has the same session_id, seq and payload; only
+    received_at may differ). JSON text keeps true != 1 and 1 != 1.0."""
+    return json.dumps({k: v for k, v in ev.items() if k != "received_at" and not k.startswith("_")},
+                      sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def validate(raw: bytes, sessions: dict) -> tuple[dict, str]:
