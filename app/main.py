@@ -39,9 +39,10 @@ async def _keep_alive(url: str) -> None:
 async def lifespan(_app: FastAPI):
     seed_file = os.environ.get("NW_SEED_FILE")
     if seed_file:   # local testing only: pre-compiled rules, no LLM
-        with open(seed_file, encoding="utf-8") as fh:
-            for entry in json.load(fh):
-                compiler.seed(entry["text"], entry["rule"])
+        for path in seed_file.split(","):
+            with open(path, encoding="utf-8") as fh:
+                for entry in json.load(fh):
+                    compiler.seed(entry["text"], entry["rule"])
         log.info("seeded compiled rules from %s", seed_file)
     task = None
     if os.environ.get("RENDER_EXTERNAL_URL"):

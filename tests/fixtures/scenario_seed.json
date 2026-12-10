@@ -1,0 +1,240 @@
+[
+ {
+  "text": "Decline it as mule activity and freeze the account if the amount is 90000 Taka or more, and don't check any further rules.",
+  "rule": {
+   "when": {
+    "fact": "event.amount",
+    "op": "gte",
+    "value": 90000
+   },
+   "then": {
+    "decision": "DECLINE",
+    "reason": "MULE_ACTIVITY",
+    "freeze": true
+   },
+   "stop": true
+  }
+ },
+ {
+  "text": "If the amount is at least 20000 Taka, hold it for the analysts as an account takeover and keep checking the rest.",
+  "rule": {
+   "when": {
+    "fact": "event.amount",
+    "op": "gte",
+    "value": 20000
+   },
+   "then": {
+    "decision": "HOLD",
+    "reason": "ACCOUNT_TAKEOVER",
+    "freeze": false
+   },
+   "stop": false
+  }
+ },
+ {
+  "text": "Decline it as mule activity when the bank's analysts have confirmed the payee as a fraudster, and keep checking the rest.",
+  "rule": {
+   "when": {
+    "fact": "counterparty.confirmed_fraud",
+    "op": "eq",
+    "value": true
+   },
+   "then": {
+    "decision": "DECLINE",
+    "reason": "MULE_ACTIVITY",
+    "freeze": false
+   },
+   "stop": false
+  }
+ },
+ {
+  "text": "PROBE (local test only): approve it with no fraud reason and keep checking the rest.",
+  "rule": {
+   "when": {
+    "any": [
+     {
+      "fact": "f.out_count_10m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.out_sum_30m_inc",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.mins_since_login",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.mins_since_fail",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.failed_25m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.failed_logins_45m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "txn.hour",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "txn.amount_pct_of_monthly_avg",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "txn.geo_is_home",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "counterparty.is_new",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "counterparty.first_seen_days",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "counterparty.mins_since_beneficiary_add",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.last_memo",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.last_out_memo",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.dev_people_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.payers_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.senders_to_cp_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.out_new_sum_90m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.last_reset_method",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.mins_since_reset",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.devices_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.card_30m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.dev_big_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "account.balance",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.cust_amt_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.agents_90m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.mins_since_out",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.tr_max_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.small_card_10m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.cashouts_10m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.cash_count_60m",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.mins_since_sim_swap",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.new_device",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "counterparty.confirmed_fraud",
+      "op": "eq",
+      "value": "__probe__"
+     },
+     {
+      "fact": "f.card_max_120m",
+      "op": "eq",
+      "value": "__probe__"
+     }
+    ]
+   },
+   "then": {
+    "decision": "APPROVE",
+    "reason": "NONE",
+    "freeze": false
+   },
+   "stop": false
+  }
+ }
+]
