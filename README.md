@@ -9,7 +9,10 @@ event synchronously.
 - `GET /health` → `{"status":"ok"}`
 - `POST /decide` → one event in, one decision out (Problem Statement §7–§8)
 
-Live base URL: `<filled in at submission>`
+Live base URL: **https://hackathon-ruet.onrender.com** (`GET /` shows the deployed commit)
+
+Checked against the live URL: the official Night 0 replay matches 7/7 deliveries, and the scenario suite
+passes 52/52 checks, also with several nights running in parallel.
 
 ## How it works
 

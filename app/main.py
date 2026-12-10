@@ -63,7 +63,8 @@ async def health():
 
 @app.api_route("/", methods=["GET", "HEAD"])
 async def root():
-    return {"status": "ok", "service": "night-watch"}
+    return {"status": "ok", "service": "night-watch",
+            "commit": os.environ.get("RENDER_GIT_COMMIT", "local")[:7]}
 
 
 @app.post("/decide")
