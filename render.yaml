@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: python
+    region: singapore
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEYS   # comma-separated Gemini keys (failover); entered in the dashboard
+        sync: false

@@ -41,7 +41,7 @@ POST /decide ─► validate.py ─► session.py (ordering) ─► engine.py (p
 ```bash
 python3 -m venv .venv            # or: python3 -m venv --without-pip .venv
 .venv/bin/pip install -r requirements.txt
-echo 'GEMINI_API_KEY=...' > .env  # git-ignored
+echo 'GEMINI_API_KEYS=key1,key2' > .env  # git-ignored
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1
 ```
 
@@ -50,7 +50,7 @@ Tests (against any base URL):
 ```bash
 python tests/replay.py http://127.0.0.1:8765 tests/fixtures/night0.json   # Night 0, exact expected answers
 python tests/scenarios.py http://127.0.0.1:8765                           # validation, idempotency, ledger, burst, isolation, features
-python tests/compile_eval.py --model <gemini-model>                       # rule-compilation accuracy + latency
+python tests/compile_eval.py --model gemini-3.5-flash-lite --batch 1      # rule-compilation accuracy + latency
 ```
 
 For offline engine tests without an LLM, start the server with
@@ -59,17 +59,29 @@ For offline engine tests without an LLM, start the server with
 
 ## Deploy (Render)
 
+`render.yaml` is a Render Blueprint with these settings; a manual web service works the same:
+
+- Runtime Python, region Singapore, single instance
 - Build: `pip install -r requirements.txt`
-- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
-- Env: `GEMINI_API_KEY`, `GEMINI_MODEL`, optional `GEMINI_THINKING`, `GEMINI_TEMPERATURE`
+- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` (one worker: all state is in memory)
 - Health check path: `/health`
+- Env: `GEMINI_API_KEYS` (comma-separated keys, rotated on quota errors). Optional: `GEMINI_MODELS`
+  (comma-separated failover chain, default below), `GEMINI_THINKING`, `GEMINI_TEMPERATURE`.
+- On Render the app pings its own `RENDER_EXTERNAL_URL` every 5 minutes so the free instance does not sleep.
+
+### Rule compiler model
+Default chain: `gemini-3.5-flash-lite` → `gemini-3.5-flash` → `gemini-3.6-flash` → `gemini-3.1-flash-lite` → `gemini-3.8-flash`.
+Each rule text is compiled by its own call (calls run in parallel). If a call has not answered after 4 s,
+a backup call goes to the next model/key and the first valid answer wins. A model/key pair that
+returns 404, 429 or 503 is cooled down and tried last. On the 18-rule evaluation set in `tests/compile_eval.py`,
+`gemini-3.5-flash-lite` compiled 18/18 rules correctly with a median of about 3 s per rule.
 
 ## Tech stack
-Python 3, FastAPI, Uvicorn, Google Gen AI SDK (`google-genai`) with a Gemini model, python-dotenv, httpx. Hosted on Render.
+Python 3.13/3.14, FastAPI, Uvicorn, Google Gen AI SDK (`google-genai`) with a Gemini model, python-dotenv, httpx. Hosted on Render.
 
 ## AI tools used
-- **Claude Code** (Anthropic, model Claude Opus 5.5) — AI coding assistant used to write and test this code during the event.
-- **Google Gemini API** (`GEMINI_MODEL`, see deployment) — used at runtime to translate the desk's English rule texts into the rule language.
+- **Claude Code** (Anthropic, model Claude Opus 5.5): AI coding assistant used to write and test this code during the event.
+- **Google Gemini API** (`gemini-3.5-flash-lite`, with the failover chain above): used at runtime to translate the desk's English rule texts into the rule language.
 
 ## Credits
 FastAPI (MIT), Uvicorn (BSD-3), Starlette (BSD-3), Pydantic (MIT), google-genai (Apache-2.0), python-dotenv (BSD-3), httpx (BSD-3). Problem statement, rule language and Night 0 fixture © RUET CSE Fest 2K27 organisers.
