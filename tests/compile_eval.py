@@ -85,7 +85,7 @@ async def main() -> None:
     ap.add_argument("--thinking", default=None)
     ap.add_argument("--temperature", default=None)
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("--batch", type=int, default=4)
+    ap.add_argument("--batch", type=int, default=3)
     a = ap.parse_args()
     if a.model:
         os.environ["GEMINI_MODEL"] = a.model
@@ -104,12 +104,16 @@ async def main() -> None:
     t0 = time.monotonic()
 
     async def run(batch):
-        s = time.monotonic()
-        try:
-            res, problems = await compiler._call_and_build(batch, "")
-        except Exception as e:
-            return batch, {}, [f"{type(e).__name__}: {e}"], time.monotonic() - s
-        return batch, res, problems, time.monotonic() - s
+        err = ""
+        for attempt in range(3):
+            s = time.monotonic()
+            try:
+                res, problems = await compiler._call_and_build(batch, "")
+                return batch, res, problems, time.monotonic() - s
+            except Exception as e:
+                err = f"{type(e).__name__}: {str(e)[:100]}"
+                await asyncio.sleep(1.0)
+        return batch, {}, [err], time.monotonic() - s
 
     out = await asyncio.gather(*[run(b) for b in batches])
     total = time.monotonic() - t0

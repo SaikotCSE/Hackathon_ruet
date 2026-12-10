@@ -25,12 +25,26 @@ log = logging.getLogger("nightwatch.compiler")
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 KNOWN_FACTS = EVENT_FIELDS | BUILTINS | set(FEATURES)
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-THINKING = os.environ.get("GEMINI_THINKING", "")          # "" | budget int | level word
-TEMPERATURE = os.environ.get("GEMINI_TEMPERATURE", "0")   # "" = model default
-CALL_TIMEOUT_S = float(os.environ.get("COMPILE_CALL_TIMEOUT", "20"))
-TOTAL_BUDGET_S = float(os.environ.get("COMPILE_TOTAL_BUDGET", "60"))
-BATCH = int(os.environ.get("COMPILE_BATCH", "4"))
+def _csv(*names: str, default: str = "") -> list[str]:
+    for n in names:
+        v = os.environ.get(n)
+        if v:
+            return [x.strip() for x in v.split(",") if x.strip()]
+    return [x.strip() for x in default.split(",") if x.strip()]
+
+
+# Failover chain: models are tried in order, keys rotate (503 -> next model, 429 -> next key).
+MODELS = _csv("GEMINI_MODELS", "GEMINI_MODEL",
+              default="gemini-3.5-flash-lite,gemini-3.5-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.8-flash")
+MODEL = MODELS[0]
+THINKING = os.environ.get("GEMINI_THINKING", "")          # override: budget int | level word
+TEMPERATURE = os.environ.get("GEMINI_TEMPERATURE", None)  # override; None = per-model default
+CALL_TIMEOUT_S = float(os.environ.get("COMPILE_CALL_TIMEOUT", "15"))
+HEDGE_S = float(os.environ.get("COMPILE_HEDGE", "4"))
+LLM_DEADLINE_S = float(os.environ.get("COMPILE_LLM_DEADLINE", "25"))
+TOTAL_BUDGET_S = float(os.environ.get("COMPILE_TOTAL_BUDGET", "90"))
+BATCH = int(os.environ.get("COMPILE_BATCH", "1"))
+_ROUND = 0
 
 _CACHE: dict[str, asyncio.Future] = {}
 _SEM: Optional[asyncio.Semaphore] = None
@@ -143,8 +157,8 @@ async def _compile_texts(texts: list[str]) -> None:
         if not fut.done():
             log.error("giving up compiling rule text: %r", text[:120])
             fut.set_result(None)
-    log.info("compiled %d texts in %.2fs (%d attempts, model %s)",
-             len(texts), time.monotonic() - started, attempt, MODEL)
+    log.info("compiled %d texts in %.2fs (%d attempts, models %s)",
+             len(texts), time.monotonic() - started, attempt, MODELS)
 
 
 async def _call_and_build(texts: list[str], feedback: str) -> tuple[dict, list]:
@@ -152,7 +166,7 @@ async def _call_and_build(texts: list[str], feedback: str) -> tuple[dict, list]:
     user = json.dumps(payload, ensure_ascii=False)
     if feedback:
         user += "\n\n" + feedback
-    raw = await asyncio.wait_for(_llm(user), timeout=CALL_TIMEOUT_S)
+    raw = await _llm(user)
     data = _parse_json(raw)
     items = data.get("rules") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -185,44 +199,137 @@ async def _call_and_build(texts: list[str], feedback: str) -> tuple[dict, list]:
 # LLM
 # ---------------------------------------------------------------------------
 
-def _get_client():
-    global _client
-    if _client is None:
-        from google import genai
-        from google.genai import types
-        _client = genai.Client(
-            api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"),
+_clients: dict = {}
+
+
+def _keys() -> list[str]:
+    return _csv("GEMINI_API_KEYS", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+def _get_client(key: Optional[str] = None):
+    from google import genai
+    from google.genai import types
+    key = key or (_keys() or [None])[0]
+    if key not in _clients:
+        _clients[key] = genai.Client(
+            api_key=key,
             http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
         )
-    return _client
+    return _clients[key]
 
 
-def _config():
+def _config(model: str):
     from google.genai import types
     kw: dict[str, Any] = {
         "system_instruction": SYSTEM_PROMPT,
         "response_mime_type": "application/json",
         "max_output_tokens": 8192,
     }
-    if TEMPERATURE != "":
-        kw["temperature"] = float(TEMPERATURE)
-    if THINKING:
-        if THINKING.lstrip("-").isdigit():
-            kw["thinking_config"] = types.ThinkingConfig(thinking_budget=int(THINKING))
-        else:
-            kw["thinking_config"] = types.ThinkingConfig(thinking_level=THINKING.upper())
+    gen3 = not model.startswith("gemini-2")
+    temp = TEMPERATURE if TEMPERATURE is not None else ("" if gen3 else "0")
+    if temp != "":
+        kw["temperature"] = float(temp)
+    thinking = THINKING or ("low" if gen3 else ("128" if "pro" in model else "0"))
+    if thinking.lstrip("-").isdigit():
+        kw["thinking_config"] = types.ThinkingConfig(thinking_budget=int(thinking))
+    else:
+        kw["thinking_config"] = types.ThinkingConfig(thinking_level=thinking.upper())
     return types.GenerateContentConfig(**kw)
 
 
-async def _llm(user: str) -> str:
+_COOL: dict[tuple, float] = {}      # (model, key) -> monotonic time it may be used again
+_STRIKES: dict[tuple, int] = {}
+
+
+def _routes() -> list[tuple[str, Optional[str]]]:
+    """Best model first; keys rotate per call to spread quota; cooled-down routes last."""
+    global _ROUND
+    keys = _keys() or [None]
+    _ROUND += 1
+    rot = keys[_ROUND % len(keys):] + keys[:_ROUND % len(keys)]
+    routes = [(m, k) for m in MODELS for k in rot]
+    now = time.monotonic()
+    ready = [r for r in routes if _COOL.get(r, 0) <= now]
+    cooling = sorted((r for r in routes if _COOL.get(r, 0) > now), key=lambda r: _COOL[r])
+    return ready + cooling
+
+
+def _penalise(route: tuple, err: Exception) -> None:
+    msg = str(err)
+    if "404" in msg or "NOT_FOUND" in msg or "no longer available" in msg:
+        wait = 6 * 3600.0                         # model not available for this key
+    elif "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+        n = _STRIKES[route] = _STRIKES.get(route, 0) + 1
+        wait = min(1800.0, 30.0 * 2 ** (n - 1))  # quota: back off harder each time
+    else:
+        wait = 5.0                                # 503 overload, timeout, bad output
+    _COOL[route] = time.monotonic() + wait
+
+
+async def _one(route: tuple, user: str) -> str:
     global _SEM
     if _SEM is None:
-        _SEM = asyncio.Semaphore(int(os.environ.get("COMPILE_CONCURRENCY", "8")))
+        _SEM = asyncio.Semaphore(int(os.environ.get("COMPILE_CONCURRENCY", "12")))
+    model, key = route
     async with _SEM:
         t0 = time.monotonic()
-        resp = await _get_client().aio.models.generate_content(model=MODEL, contents=user, config=_config())
-        log.info("llm call %.2fs", time.monotonic() - t0)
-        return resp.text or ""
+        resp = await asyncio.wait_for(
+            _get_client(key).aio.models.generate_content(model=model, contents=user,
+                                                         config=_config(model)),
+            timeout=CALL_TIMEOUT_S)
+        text = resp.text or ""
+        if not text.strip():
+            raise ValueError("empty response")
+        log.info("llm %s ok in %.2fs", model, time.monotonic() - t0)
+        return text
+
+
+async def _llm(user: str) -> str:
+    """One compile call over the failover routes.
+
+    Errors fail over to the next route at once; a call that is still running
+    after HEDGE_S gets a parallel backup on the next route (first answer wins).
+    """
+    routes = _routes()
+    tasks: dict[asyncio.Task, tuple] = {}
+    nxt = 0
+    last: Exception = RuntimeError("no route")
+    deadline = time.monotonic() + LLM_DEADLINE_S
+
+    def launch() -> None:
+        nonlocal nxt
+        if nxt < len(routes):
+            r = routes[nxt]
+            nxt += 1
+            tasks[asyncio.create_task(_one(r, user))] = r
+
+    launch()
+    try:
+        while tasks:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            done, _ = await asyncio.wait(list(tasks), timeout=min(HEDGE_S, remaining),
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                launch()                  # slow answer: hedge on the next route
+                continue
+            for t in done:
+                route = tasks.pop(t)
+                try:
+                    text = t.result()
+                except Exception as e:    # 503 / 429 / 404 / timeout / empty
+                    last = e
+                    _penalise(route, e)
+                    log.warning("llm %s failed: %s", route[0], str(e)[:160])
+                    launch()
+                    continue
+                _STRIKES.pop(route, None)
+                return text
+    finally:
+        for t in tasks:
+            t.cancel()
+    raise last
 
 
 def _parse_json(raw: str) -> Any:
