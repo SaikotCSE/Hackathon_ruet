@@ -28,7 +28,7 @@ submission form, not here. The free plan falls asleep without visitors, so the f
 
 | Task | How to check it |
 |---|---|
-| Linked cases | Play a problem where two victims' money reaches the same account. Each case page shows **Linked cases** with the shared account, and the account check in both counts the other report as a warning sign |
+| Linked cases | When two victims' money reaches the same account, each case page shows **Linked cases** with the other case and the shared account, and the other report counts as a warning sign. We met no such pair in the practice problems, so one of our tests plays it with invented people: `pytest -k linked`. [This is the page it makes](docs/linked-cases.png) |
 | Money map | Open any theft case. Accounts are drawn bank by bank with amounts and times, and what was frozen is green. Select an account for details, or open the table below the map |
 | Officer corrections | On a case, choose **Mark as wrong** and say why. Play a similar problem again: its page shows **Used an officer's correction** with your words and what changed. **Corrections** lists and removes them |
 | Private logs | Search the service's log on Render for a customer's phone number, in any spelling. It isn't there. [`privacy.py`](backend/app/privacy.py) masks numbers in every log line, and its tests are in [`test_privacy.py`](backend/tests/test_privacy.py) |
