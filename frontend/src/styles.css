@@ -131,6 +131,8 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-si
 .facts { margin: 0.3rem 0; padding-left: 1.15rem; }
 .facts li { margin: 0.2rem 0; }
 .entry + .entry { border-top: 1px solid var(--line); margin-top: 0.7rem; padding-top: 0.7rem; }
+.report-line { margin: 0 0 0.6rem; }
+.report-line strong { display: block; font-size: 0.85rem; color: var(--muted); }
 blockquote { margin: 0.35rem 0; padding: 0.55rem 0.8rem; background: #f6f4ee; border-radius: 10px; white-space: pre-wrap; }
 blockquote.ours { background: var(--info-soft); }
 .checklist + .checklist { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }

@@ -226,8 +226,9 @@ must name the source it used, and has to say when they don't answer the question
 
 ### One small process.
 
-The API, the case loops and the portal's server run in one Python process of about 130 MB. The free plan gives 512 MB
-and a tenth of a processor, and nearly all our time is spent waiting for networks.
+The API, the case loops and the portal's server run in one Python process of 120 to 150 MB. The free plan gives 512 MB
+and a tenth of a processor, and nearly all our time is spent waiting for networks. We rehearsed this on a copy with
+exactly those limits: it starts from an empty database in 11 seconds and signs people in within half a second.
 
 *Rejected:* several workers, which would compete for the same case. A separate worker service, which the free plan
 doesn't include.
@@ -239,6 +240,7 @@ doesn't include.
 | Our process dies in the middle of a run | Open cases and unfinished actions are read from the database, missed events are fetched from the city | `kill -9` during two runs at once: back to work 0.1 s after the start, ten missed events fetched, same outcomes as without the kill |
 | The database goes away | `/events` answers 503, so the city sends the event again. `/healthz` stays up, so Render doesn't restart us for nothing. Cases wait and go on | Crashed the database for 12 s during two runs: nothing lost, same outcomes |
 | We stop between sending a request and writing that down | We look at the city's list before sending it again, because a second freeze would lock an innocent share | Automatic test |
+| A bank's answer arrives in the instant between two reads | We read the case again until nothing is new. On a slow processor this once made us ask for the same freeze twice | Found in the rehearsal, then an automatic test |
 | An event arrives twice | The unique index keeps one. The second only counts up | Automatic test with every event sent twice, and the Test Runner's "Send again" |
 | A bank is unavailable | The request did not happen, so it is sent again with growing pauses. The case is marked urgent | Automatic test, and practice problems |
 | A bank doesn't answer | Nobody knows, so we look at its list of requests before repeating | Automatic test, and practice problems |

@@ -377,11 +377,19 @@ class RunWorker:
                 continue
 
     async def _one_pass(self, case_id: int) -> datetime | None:
-        await self._apply_results(case_id)
-        file = await CaseFile.load(self._run, case_id)
+        file = await self._up_to_date(case_id)
         if file.case.closed_at is not None:
             return None
         return await _LOOPS[CaseKind(file.case.kind)](file, self._sender).advance()
+
+    async def _up_to_date(self, case_id: int) -> CaseFile:
+        """An answer can arrive just after we took answers in. Such a request would look finished but without any
+        freeze, and we would ask for the same money twice. So we read again until nothing is new."""
+        while True:
+            await self._apply_results(case_id)
+            file = await CaseFile.load(self._run, case_id)
+            if all(action.applied or action.result is None for action in file.actions):
+                return file
 
     async def _apply_results(self, case_id: int) -> None:
         """Turn finished actions into statements and freezes, each exactly once."""

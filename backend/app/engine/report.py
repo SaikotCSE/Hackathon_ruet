@@ -4,7 +4,7 @@ It is put together from recorded facts. A model used to word it, and sometimes m
 """
 
 from app.engine.casefile import CaseFile
-from app.engine.tables import Freeze, Message
+from app.engine.tables import Action, Freeze, Message
 from app.engine.timeline import taka
 from app.engine.trace import CASH, SMALL_PAYMENT, Hop, Trace
 
@@ -31,8 +31,7 @@ def write_report(file: CaseFile, outcome: str, trace: Trace | None, reasons: lis
     if trace:
         lines += _trail(trace)
     lines += _frozen(file.freezes)
-    refused = [a for a in file.actions if (a.result or {}).get("status") in ("REJECTED", "REFUSED")]
-    lines += [f"Refused: {a.bank or 'The city'} said {a.result.get('reason')} to a {_plain(a.type)}." for a in refused]
+    lines += _refusals(file.actions)
     if file.case.unsure:
         lines.append(f"Not sure: {file.case.unsure}")
     lines.append(f"Next: {_NEXT_STEP[outcome]}")
@@ -41,8 +40,8 @@ def write_report(file: CaseFile, outcome: str, trace: Trace | None, reasons: lis
 
 def _claim(message: Message) -> str:
     reading = message.reading or {}
-    who = "Someone else says for the owner" if reading.get("for_someone_else") else "The customer says"
-    return f"Claim: {who} at {message.at:%H:%M}: {reading.get('summary', '(not read)')}"
+    who = " by someone else" if reading.get("for_someone_else") else ""
+    return f"Claim at {message.at:%H:%M}{who}: {reading.get('summary', '(not read)')}"
 
 
 def _judgement(ref: str, verdict: dict) -> str:
@@ -81,6 +80,16 @@ def _frozen(freezes: list[Freeze]) -> list[str]:
         f"Freeze: {taka(f.amount)} in {f.account_id} under {f.basis or 'an unknown document'} "
         f"({f.freeze_id}, {f.kind.lower()}{states.get(f.status, '')})."
         for f in freezes
+    ]
+
+
+def _refusals(actions: list[Action]) -> list[str]:
+    names = {"REQUEST_FREEZE": "freeze request", "CONFIRM_FREEZE": "confirmation", "RELEASE_FREEZE": "release request"}
+    return [
+        f"Refused: {action.bank or 'The city'} refused our {names.get(action.type, _plain(action.type))} "
+        f"({_plain(action.result.get('reason') or 'no reason given')})."
+        for action in actions
+        if (action.result or {}).get("status") in ("REJECTED", "REFUSED")
     ]
 
 

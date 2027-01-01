@@ -52,11 +52,7 @@ export function CasePage() {
         <div>
           <Freezes data={data} />
           <Conversation data={data} />
-          {data.report_to_bank && (
-            <Card title="Report to the bank">
-              <p>{data.report_to_bank}</p>
-            </Card>
-          )}
+          {data.report_to_bank && <Report text={data.report_to_bank} />}
           <LinkedCases data={data} />
           {viewer?.role === "officer" && <Corrections data={data} />}
           {data.llm_calls && <ModelCalls calls={data.llm_calls} />}
@@ -111,6 +107,22 @@ function Conversation({ data }: { data: CaseDetail }) {
           )}
         </div>
       ))}
+    </Card>
+  );
+}
+
+/** The server writes one line for each thing an officer needs to know, as "Label: text". */
+function Report({ text }: { text: string }) {
+  return (
+    <Card title="Report to the bank">
+      {text.split("\n").map((line) => {
+        const [label, ...rest] = line.split(": ");
+        return (
+          <p key={line} className="report-line">
+            <strong>{label}</strong> {rest.join(": ")}
+          </p>
+        );
+      })}
     </Card>
   );
 }

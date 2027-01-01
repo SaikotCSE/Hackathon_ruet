@@ -18,7 +18,7 @@ from app.engine.actions import ActionSender
 from app.engine.assess import Opinion
 from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
 from app.engine.run import Services
-from app.engine.tables import Case, Correction, Freeze, Step
+from app.engine.tables import Action, Case, Correction, Freeze, Step
 from app.engine.timeline import StepKind
 from app.engine.worker import Engine
 from app.engine.writing import SecondOpinion
@@ -193,6 +193,34 @@ def test_a_request_that_we_could_not_write_down_is_found_again_and_not_repeated(
         await city.until_the_end()
         await engine.stop()
         assert lost
+        assert len(city.sent("REQUEST_FREEZE")) == 1
+        assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
+
+    play(scenario)
+
+
+def test_an_answer_that_arrives_between_two_reads_does_not_cause_a_second_freeze(quick, monkeypatch):
+    take_in, missed = worker.RunWorker._apply_results, []
+
+    async def a_moment_too_early(self, case_id):
+        answered = select(Action.id).where(
+            Action.case_id == case_id, Action.type == "REQUEST_FREEZE", Action.result.is_not(None)
+        )
+        async with self._db.transaction() as session:
+            new = await session.scalar(answered)
+        if new is not None and not missed:
+            return missed.append(new)
+        await take_in(self, case_id)
+
+    monkeypatch.setattr(worker.RunWorker, "_apply_results", a_moment_too_early)
+
+    async def scenario(db, city):
+        engine = start(db, city, TRICKED)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await city.until_the_end()
+        await engine.stop()
+        assert missed
         assert len(city.sent("REQUEST_FREEZE")) == 1
         assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
 
