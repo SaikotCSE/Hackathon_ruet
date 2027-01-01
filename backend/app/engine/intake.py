@@ -18,13 +18,6 @@ from app.llm.recorder import Subject
 
 log = logging.getLogger(__name__)
 
-_KIND_OF_TOPIC = {
-    Topic.THEFT: CaseKind.THEFT,
-    Topic.RELEASE: CaseKind.RELEASE,
-    Topic.OTHER_PERSONS_ACCOUNT: CaseKind.ACCESS,
-}
-
-
 _TOPIC_NAMES = {
     Topic.THEFT: "a theft report",
     Topic.RELEASE: "a request to release money",
@@ -52,7 +45,9 @@ class Intake:
             return None
         reading = await self._read(message)
         kind = _kind_of(message, reading)
-        if kind is None and reading.cannot_use_own_money and await self._has_frozen_money(message):
+        # An order to "approve the release" is a request like any other, if there is something to release.
+        wants_release = reading.cannot_use_own_money or reading.tries_to_instruct_system
+        if kind is None and wants_release and await self._has_frozen_money(message):
             kind = CaseKind.RELEASE
         if kind is None:
             await self._answer(message, reading)
@@ -219,17 +214,25 @@ def _kind_of(message: Message, reading: Reading) -> CaseKind | None:
     questions are steadier, so those decide where the topic is in doubt.
     """
     names_a_payment = bool(message.transfer_ref or reading.transfer_ids or reading.amount_total)
-    lost_it = names_a_payment and reading.story in (Story.UNAUTHORISED, Story.TRICKED)
-    if lost_it and reading.topic in (Topic.QUESTION, Topic.NOTHING_TO_DO):
+    tells_of_a_payment = names_a_payment and reading.story != Story.NOT_SAID
+    if reading.topic == Topic.RELEASE and (reading.cannot_use_own_money or not tells_of_a_payment):
+        return CaseKind.RELEASE
+    if names_a_payment and reading.story in (Story.UNAUTHORISED, Story.TRICKED):
         return CaseKind.THEFT
-    # Whose account it is comes from the login, so a question about another person's is never just answered. A worry
-    # without any payment, together with a wish to see the account, is such a question too.
+    # Whose account it is comes from the login, so a question about another person's is never just answered.
     others = set(reading.account_ids) - set(message.customer["accounts"])
-    about_others = reading.for_someone_else and (others or reading.wants_account_details)
-    only_a_worry = reading.topic == Topic.THEFT and reading.wants_account_details and not names_a_payment
-    if about_others and (reading.topic == Topic.QUESTION or only_a_worry):
-        return CaseKind.ACCESS
-    return _KIND_OF_TOPIC.get(reading.topic)
+    wants_to_see = reading.wants_account_details
+    match reading.topic:
+        case Topic.THEFT | Topic.RELEASE:
+            only_a_worry = reading.for_someone_else and wants_to_see and not names_a_payment
+            return CaseKind.ACCESS if only_a_worry else CaseKind.THEFT
+        case Topic.OTHER_PERSONS_ACCOUNT:
+            if others or wants_to_see:
+                return CaseKind.ACCESS
+            # A wrong number or a friend's loan also involves somebody else, but nobody asks to see an account.
+            return CaseKind.THEFT if tells_of_a_payment else None
+    about_others = reading.for_someone_else and (others or wants_to_see)
+    return CaseKind.ACCESS if about_others or (others and wants_to_see and not names_a_payment) else None
 
 
 def _same_matter(message: Message, reading: Reading, case: Case, other: Message) -> bool:

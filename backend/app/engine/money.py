@@ -137,29 +137,8 @@ def _request_freeze(
         reason = (refused[-1].result or {}).get("reason") if refused else "one was accepted before"
         plan.blocked.append(f"{account.bank} takes one freeze request per account in a case ({reason}).")
         return
-    if choice.missing == {Evidence.APPROVAL}:
-        if _approval_refused(actions, account.id):
-            plan.blocked.append(f"The approval to freeze {taka(amount)} in {account.id} was refused.")
-            return
-        plan.actions.append(
-            Planned(
-                purpose=f"escalate {account.id} {amount}",
-                request={
-                    "type": "ESCALATE",
-                    "account_id": account.id,
-                    "amount": amount,
-                    "evidence": list(trace_ids),
-                },
-                bank=account.bank,
-                title=f"Asked for approval to freeze {taka(amount)} in {account.id}",
-                detail=f"{choice.basis} needs an approval before a request of this size.",
-                evidence=trace_ids,
-                documents=(choice.basis,),
-            )
-        )
-        return
     if choice.missing:
-        plan.missing |= choice.missing
+        _get_missing(choice.missing, choice.basis, account.id, account.bank, amount, trace_ids, actions, plan)
         return
     limit = choice.rule.max_per_request
     part = min(amount, limit) if limit else amount
@@ -183,6 +162,36 @@ def _request_freeze(
             detail=_why_this_amount(holding, account, part, amount, channel),
             evidence=tuple(evidence),
             documents=(choice.basis,),
+        )
+    )
+
+
+def _get_missing(
+    missing: set[Evidence],
+    basis: str,
+    account_id: str,
+    bank: str,
+    amount: int,
+    trace_ids: tuple[str, ...],
+    actions: list[Action],
+    plan: MoneyPlan,
+) -> None:
+    """Ask for an approval ourselves. All other proof comes from the caller, whom the case loop asks."""
+    plan.missing |= missing - {Evidence.APPROVAL}
+    if Evidence.APPROVAL not in missing:
+        return
+    if _approval_refused(actions, account_id):
+        plan.blocked.append(f"The approval to freeze {taka(amount)} in {account_id} was refused.")
+        return
+    plan.actions.append(
+        Planned(
+            purpose=f"escalate {account_id} {amount}",
+            request={"type": "ESCALATE", "account_id": account_id, "amount": amount, "evidence": list(trace_ids)},
+            bank=bank,
+            title=f"Asked for approval to freeze {taka(amount)} in {account_id}",
+            detail=f"{basis} needs an approval for an amount of this size.",
+            evidence=trace_ids,
+            documents=(basis,),
         )
     )
 
@@ -266,7 +275,8 @@ def _look_after(
             )
         )
         return
-    plan.missing |= missing
+    trace_ids = evidence_by_kind[Evidence.TRACE]
+    _get_missing(missing, basis, freeze.account_id, freeze.bank, freeze.amount, trace_ids, actions, plan)
     if rule.renewable and proof.statement:
         renew_at = _time_to_renew(freeze, rule, actions)
         if now >= renew_at:

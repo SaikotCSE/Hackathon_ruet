@@ -1,6 +1,15 @@
 import pytest
 
-from app.engine.reading import Language, Topic, _by_script, largest_amount, read_without_model
+from app.engine.reading import (
+    AnswerReading,
+    Language,
+    Story,
+    Topic,
+    _by_script,
+    _settled_story,
+    largest_amount,
+    read_without_model,
+)
 
 
 @pytest.mark.parametrize(
@@ -28,6 +37,18 @@ def test_people_get_answers_in_the_script_they_wrote_in(text, read_as, expected)
 )
 def test_amounts_are_read_the_way_people_write_them(text, amount):
     assert largest_amount(text) == amount
+
+
+@pytest.mark.parametrize(
+    ("story", "paid_knowingly", "settled"),
+    [
+        (Story.TRICKED, True, Story.DISPUTE),
+        (Story.TRICKED, False, Story.TRICKED),
+        (Story.UNAUTHORISED, True, Story.UNAUTHORISED),
+    ],
+)
+def test_a_bad_purchase_is_a_quarrel_even_when_the_model_calls_it_a_trick(story, paid_knowingly, settled):
+    assert _settled_story(AnswerReading(story=story, paid_knowingly=paid_knowingly, summary="")) == settled
 
 
 def test_without_a_model_a_message_about_a_payment_still_opens_a_case():

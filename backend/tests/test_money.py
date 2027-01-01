@@ -8,7 +8,7 @@ from app.engine.money import Proof, plan_account, plan_release
 from app.engine.tables import Action, ActionStatus, Freeze
 from app.engine.trace import follow
 from app.rules.book import base_rules
-from app.rules.model import Evidence
+from app.rules.model import Evidence, Requirement
 from tests.people import START, VICTIM, account, minute, paid
 
 STORY = Proof(statement=("ST-1",))
@@ -124,6 +124,23 @@ def test_a_freeze_under_review_is_confirmed_under_the_new_document():
     rules = changed.for_bank("DOEL", START.date())
     result = plan_account(holding, account("DW-0009"), rules, STORY, [], [freeze], minute(20))
     assert (result.actions[0].request["type"], result.actions[0].request["basis"]) == ("CONFIRM_FREEZE", "DW-X1")
+
+
+def test_when_a_new_rule_wants_an_approval_we_get_it_before_we_confirm():
+    freeze = frozen("BC-0009", 85_000, "BC-M04", status="UNDER_REVIEW")
+    old = next(doc for doc in base_rules().documents if doc.id == "BC-M04")
+    needs = [Requirement(evidence=Evidence.TRACE), Requirement(evidence=Evidence.APPROVAL, above=60_000)]
+    stricter = old.model_copy(
+        update={"id": "BC-X1", "replaces": "BC-M04", "freeze": old.freeze.model_copy(update={"needs": needs})}
+    )
+    rules = base_rules().with_change("BC-M04", stricter).for_bank("BCB", START.date())
+    theft = paid("TX-1", VICTIM, "BC-0009", 85_000, 0)
+    holding = follow([theft], {"BC-0009": []}).holdings["BC-0009"]
+    first = plan_account(holding, account("BC-0009"), rules, STORY, [], [freeze], minute(20)).actions[0].request
+    assert (first["type"], first["amount"]) == ("ESCALATE", 85_000)
+    approved = sent(first, {"status": "APPROVED", "evidence_id": "AP-1"}, "escalate")
+    then = plan_account(holding, account("BC-0009"), rules, STORY, [approved], [freeze], minute(30)).actions[0].request
+    assert (then["type"], then["basis"], then["evidence"]) == ("CONFIRM_FREEZE", "BC-X1", ["TX-1", "AP-1"])
 
 
 def test_renewals_do_not_use_up_the_limit_on_requests():

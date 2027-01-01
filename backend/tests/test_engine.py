@@ -42,6 +42,7 @@ def reading(story: Story) -> Reading:
     return Reading(
         topic=Topic.THEFT,
         story=story,
+        paid_knowingly=False,
         language=Language.ENGLISH,
         summary="The customer reports a stolen payment.",
         amount_total=40_000,
@@ -183,7 +184,9 @@ def test_a_new_run_with_an_old_name_ends_the_old_one_and_shares_nothing_with_it(
 def test_a_wrong_freeze_is_released_when_the_callers_answer_changes_the_picture(quick):
     bought = FakeLlm(
         read_message=reading(Story.UNAUTHORISED),
-        read_answer=AnswerReading(story=Story.DISPUTE, summary="They bought something and are unhappy with it."),
+        read_answer=AnswerReading(
+            story=Story.DISPUTE, paid_knowingly=True, summary="They bought something and are unhappy with it."
+        ),
         second_opinion=SecondOpinion(opinion=Opinion.NOT_THEFT, because="They chose to pay for it.", doubt=None),
     )
 

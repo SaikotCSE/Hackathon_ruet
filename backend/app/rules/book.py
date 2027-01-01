@@ -1,4 +1,4 @@
-"""Loads the prepared bank documents, and turns a document that arrives mid-run into a rule."""
+"""Loads the prepared bank documents and the freezing rules taken from them."""
 
 import json
 from datetime import date
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from app.rules.model import FreezeRule, RuleBook, RuleDocument
+from app.rules.model import RuleBook
 
 KNOWLEDGE = Path(__file__).resolve().parents[2] / "knowledge"
 CITY_OFFICE = "CITY"
@@ -66,21 +66,4 @@ def document_from_event(document: dict, withdrawn: str) -> LibraryDocument:
         replaces=withdrawn,
         is_pdf=document["body"] is None,
         text=document["body"] or "This document arrived as a PDF.",
-    )
-
-
-def rule_from_change(document: dict, withdrawn: str, old: RuleDocument | None, freeze: FreezeRule | None):
-    """The new document takes the old one's place. Without a readable new rule, the old conditions stay."""
-    base = old or RuleDocument(
-        id=withdrawn, issuer=document["issuer"], title="", is_circular=True, effective=date.fromisoformat("2000-01-01")
-    )
-    return base.model_copy(
-        update={
-            "id": document["id"],
-            "issuer": document["issuer"],
-            "title": document["title"],
-            "effective": date.fromisoformat(document["effective"][:10]),
-            "replaces": withdrawn,
-            "freeze": freeze or base.freeze,
-        }
     )

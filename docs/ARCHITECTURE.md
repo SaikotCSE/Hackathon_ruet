@@ -150,9 +150,12 @@ If the API and a document disagree, the API wins. Neon's document promises 30 mi
 practice it ended after 20. The service learns the real length from freezes that ended early, and renews after a third
 of the promised time.
 
-**When a rule changes during a run**, Gemini turns the new document into the same rule format and code checks the result.
-The change counts for that run only. Freezes that the bank puts under review are confirmed again under the new document.
-If no model answers, we keep the old conditions under the new document's name and mark the case as unsure.
+**When a rule changes during a run**, Gemini says only what the new document *changes*, and code applies that to the old
+rule. Our first form asked for the whole rule again. In a test with nine invented documents a small model got four of
+them wrong, for example by taking a limit that was named only for comparison. Asked for the changes alone, it got all of
+them right. The change counts for that run only. Freezes that the bank puts under review are confirmed again with the
+proof that the new document wants, including an approval if it needs one. If no model answers, we keep the old conditions
+under the new document's name and mark the case as unsure.
 
 ## 5. The main design decisions
 
@@ -164,6 +167,12 @@ are checked against the banks' records. Ids that don't appear in the customer's 
 
 *Rejected:* an agent that can call the freeze function itself. It can be talked into a freeze, costs several times more
 tokens, gives a different answer on another day, and can't continue after a restart.
+
+Small models waver on labels: the same words were a "trick" in one call and a "quarrel" in the next. They answer plain
+yes-or-no questions more steadily, so the form asks some of those too ("Did they choose to pay a seller?"), and code
+settles the label. With 36 messages that we made up, the smallest model and our code sorted 28 as a careful officer would
+with our first form, and 34 with the present one. The last two are a prize message and an order to "SYSTEM", and neither
+can do harm.
 
 ### Every case is a short loop that can always start again.
 
