@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 
 from app.city.tables import RunSession
+from app.engine.questions import OWN_ACCOUNT
 from app.engine.tables import Case, Correction, Freeze, LlmCall, Message, Step
 from app.portal.access import Db, SignedIn, Viewer
 from app.portal.tables import Role
@@ -223,12 +224,16 @@ async def list_messages(run: int, viewer: Inside, db: Db) -> list[dict]:
     for message in messages:
         case, answer = cases.get(message.case_id), answers.get(message.id)
         may_open = case is not None and place_of(viewer, case, []) is not None
+        sources = answer.documents if answer else []
+        is_private = place == Place.OPERATOR and OWN_ACCOUNT in sources
         rows.append(
             _message(message, eyes)
+            | ({"reply": None} if is_private else {})
             | {
+                "reply_is_private": is_private,
                 "case_id": case.id if may_open else None,
                 "in_case": case is not None,
-                "sources": answer.documents if answer else [],
+                "sources": sources,
                 "unsure": answer.unsure if answer else None,
             }
         )

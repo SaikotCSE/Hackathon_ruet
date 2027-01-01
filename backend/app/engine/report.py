@@ -8,22 +8,35 @@ from app.engine.tables import Action, Freeze, Message
 from app.engine.timeline import taka
 from app.engine.trace import CASH, SMALL_PAYMENT, Hop, Trace
 
-_NEXT_STEP = {
-    "recovered": "Decide on returning the frozen money to the customer.",
-    "partial": "Decide on returning the frozen part to the customer. The trail shows where the rest went.",
-    "lost": "Nothing is left to freeze. The trail is ready for the police.",
-    "spent": "Nothing was frozen, because an honest business may keep its income.",
-    "rejected": "Nobody's money is frozen in this case. Look again if the customer brings new proof.",
-    "not_found": "Look again if the customer finds the payment's id.",
-    "private": "Call the account's owner on the registered phone. The caller may be worried for a good reason.",
-    "no_freeze": "Nothing to do.",
-    "released": "Nothing to do. The owner can use the money again.",
-    "release_refused": "Look again if the owner brings proof from the sender.",
+# What each outcome is called, and what it leaves to the bank.
+_OUTCOMES = {
+    "recovered": ("Recovered", "Decide on returning the frozen money to the customer."),
+    "partial": (
+        "Partly recovered",
+        "Decide on returning the frozen part to the customer. The trail shows where the rest went.",
+    ),
+    "lost": ("Lost", "Nothing is left to freeze. The trail is ready for the police."),
+    "spent": ("Spent at an honest business", "Nothing was frozen, because an honest business may keep its income."),
+    "rejected": ("No theft found", "Nobody's money is frozen in this case. Look again if there is new proof."),
+    "not_found": ("Payment not found", "Look again if the customer finds the payment's id."),
+    "private": (
+        "Nothing shared",
+        "Call the account's owner on the registered phone. The caller may be worried for a good reason.",
+    ),
+    "shared": ("Identity proven", "Nothing to do. The caller proved that they may hear about the account."),
+    "no_freeze": ("Nothing was frozen", "Nothing to do."),
+    "released": ("Money released", "Nothing to do. The owner can use the money again."),
+    "release_refused": ("Release refused", "Look again if the owner brings proof from the sender."),
 }
 
 
+def outcome_name(outcome: str) -> str:
+    return _OUTCOMES[outcome][0]
+
+
 def write_report(file: CaseFile, outcome: str, trace: Trace | None, reasons: list[str]) -> str:
-    lines = [f"Outcome: {outcome.replace('_', ' ').capitalize()}."]
+    name, next_step = _OUTCOMES[outcome]
+    lines = [f"Outcome: {name}."]
     lines += [_claim(message) for message in file.messages]
     lines += [_judgement(ref, verdict) for ref, verdict in file.case.facts.get("verdicts", {}).items()]
     if reasons:
@@ -34,7 +47,7 @@ def write_report(file: CaseFile, outcome: str, trace: Trace | None, reasons: lis
     lines += _refusals(file.actions)
     if file.case.unsure:
         lines.append(f"Not sure: {file.case.unsure}")
-    lines.append(f"Next: {_NEXT_STEP[outcome]}")
+    lines.append(f"Next: {next_step}")
     return "\n".join(lines)
 
 

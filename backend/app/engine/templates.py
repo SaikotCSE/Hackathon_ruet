@@ -1,4 +1,4 @@
-"""Every fixed reply, in the customer's language. People wrote and checked these, so a model can't say too much."""
+"""Every fixed reply, in the customer's language. No model words them, so none can say too much."""
 
 from app.engine.reading import Language
 
@@ -126,6 +126,14 @@ _TEXTS: dict[str, dict[Language, str]] = {
         B: "গোপনীয়তার জন্য অন্য কারও অ্যাকাউন্টের কোনো তথ্য দেওয়া যায় না, যিনিই জিজ্ঞেস করুন। আপনার উদ্বেগ আমরা লিখে রেখেছি। "
         "অ্যাকাউন্টের মালিককে নিজের লগইন থেকে লিখতে বলুন। তিনি এখনই PIN বদলে নিতে পারেন।",
     },
+    "SHARED": {
+        E: "Thank you. The code and your answers are right, so we can tell you about this account. Balance: {balance}. "
+        "Latest payments: {payments}. If you don't recognise one of them, write to us at once. Never share a code or PIN.",
+        L: "Dhonnobad. Code ar apnar uttor thik ache, tai ei account er kotha janate parchi. Balance: {balance}. Shesh "
+        "payment gulo: {payments}. Kono ekta chinte na parle shathe shathe janan. Kono code ba PIN share korben na.",
+        B: "ধন্যবাদ। কোড আর আপনার উত্তর ঠিক আছে, তাই এই অ্যাকাউন্ট সম্পর্কে জানাতে পারছি। ব্যালেন্স: {balance}। সর্বশেষ "
+        "লেনদেন: {payments}। কোনোটি চিনতে না পারলে সঙ্গে সঙ্গে জানান। কোনো কোড বা PIN শেয়ার করবেন না।",
+    },
     "ALREADY_OPEN": {
         E: "We already have a case about this and your message has been added to it. You don't need to report it again.",
         L: "Ei bishoye amader ekta case cholche, apnar message ta setay jog kora hoyeche. Abar report korte hobe na.",
@@ -156,5 +164,5 @@ _TEXTS: dict[str, dict[Language, str]] = {
 }
 
 
-def ready_text(name: str, language: Language | str, **amounts: str) -> str:
-    return _TEXTS[name][Language(language)].format(**amounts)
+def ready_text(name: str, language: Language | str, **values: str) -> str:
+    return _TEXTS[name][Language(language)].format(**values)

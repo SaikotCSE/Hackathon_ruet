@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
-from app.engine.report import write_report
+from app.engine.closing import Outcome
+from app.engine.report import outcome_name, write_report
 from app.engine.tables import Freeze
 from app.engine.trace import follow
 from tests.people import MULE, SECOND_MULE, VICTIM, minute, paid
@@ -39,7 +40,7 @@ def test_a_report_has_one_line_for_each_thing_an_officer_needs():
     lines = dict(
         line.split(": ", 1) for line in write_report(case_file(verdicts=verdicts), "partial", trace, []).split("\n")
     )
-    assert lines["Outcome"] == "Partial."
+    assert lines["Outcome"] == "Partly recovered."
     assert lines["Claim at 22:05 by someone else"] == "The customer reports a theft from a relative."
     assert "We judged it as theft. The caller had never paid this account before." in lines["Decision"]
     assert f"30,000 Tk went from {MULE} to {SECOND_MULE}" in lines["Trail"]
@@ -50,3 +51,7 @@ def test_a_report_has_one_line_for_each_thing_an_officer_needs():
     assert lines["Refused"] == "NEON refused our freeze request (no balance)."
     assert lines["Not sure"] == "Nobody has confirmed the amount."
     assert lines["Next"].startswith("Decide on returning the frozen part")
+
+
+def test_every_outcome_has_a_name_that_an_officer_understands():
+    assert len({outcome_name(outcome) for outcome in Outcome}) == len(Outcome)

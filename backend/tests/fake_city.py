@@ -18,10 +18,13 @@ from tests.people import START, account
 MINUTE = 0.2  # real seconds for one city minute
 LENGTH = 16  # city minutes in one run
 ANSWER_TAKES = 2  # city minutes until a caller or a bank answers
+BALANCE = 900_000  # of every account
+CODE = "482913"  # what every phone receives
 
 
 class FakeCity:
-    def __init__(self, url: str, payments: list[Payment], answers: dict[str, str]) -> None:
+    def __init__(self, url: str, payments: list[Payment], answers: dict) -> None:
+        """`answers` has what callers say, by what they are asked, or by message and what they are asked."""
         self.url = url
         self.payments = {payment.ref: payment for payment in payments}
         self.answers = answers
@@ -32,6 +35,7 @@ class FakeCity:
         # Set by a test: where events go, and what goes wrong with the next freeze requests.
         self.deliver: Callable[[dict], Awaitable] | None = None
         self.trouble: list[CityError] = []
+        self.new_sims: dict[str, datetime] = {}
         self._actions: dict[str, dict] = {}
         self._by_key: dict[str, str] = {}
         self._cases: dict[str, list[str]] = {}
@@ -118,7 +122,9 @@ class FakeCity:
     async def account(self, run: str, account_id: str) -> dict:
         known = account(account_id)
         months = [{"month": m.month, "in": m.received, "out": m.sent, "count": m.count} for m in known.months]
-        facts = {"owner": known.owner, "customer_id": "C-0", "phone": None, "sim_changed": None, "balance": 900_000}
+        sim = self.new_sims.get(account_id)
+        facts = {"owner": known.owner, "customer_id": "C-0", "phone": None, "balance": BALANCE}
+        facts["sim_changed"] = sim and sim.isoformat()
         freezes = [freeze for freeze in self._freezes.values() if freeze["account_id"] == account_id]
         return facts | {
             "account_id": account_id,
@@ -189,9 +195,12 @@ class FakeCity:
         action["result"] = self._result_of(action["request"])
         await self.emit("ACTION_RESULT", action_id=action_id, result=action["result"])
 
+    def _answer(self, request: dict) -> str | None:
+        return self.answers.get((request.get("message_id"), request["info"])) or self.answers.get(request["info"])
+
     def _result_of(self, request: dict) -> dict:
         match request["type"]:
-            case "ASK_CALLER" if text := self.answers.get(request["info"]):
+            case "ASK_CALLER" if text := self._answer(request):
                 return {"status": "AVAILABLE", "evidence_id": f"ST-{request['info']}", "text": text, "attachments": []}
             case "ASK_CALLER":
                 return {"status": "NONE"}
@@ -203,6 +212,8 @@ class FakeCity:
             case "RELEASE_FREEZE":
                 self._freezes[request["freeze_id"]]["status"] = "RELEASED"
                 return {"status": "ACCEPTED"}
+            case "SEND_CODE":
+                return {"phone": "01XXX-000000", "code": CODE}
             case "LIST_REQUESTS":
                 done = [a for a in self._actions.values() if a["type"] == "REQUEST_FREEZE"]
                 listed = [{"sent_at": a["started_at"], **a["request"]} for a in done]

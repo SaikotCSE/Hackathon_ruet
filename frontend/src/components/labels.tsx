@@ -5,7 +5,7 @@ import { Badge, type Tone } from "./ui";
 const KINDS: Record<CaseRow["kind"], string> = {
   theft: "Theft report",
   release: "Release request",
-  access: "Asks about someone else",
+  access: "Asks about another account",
 };
 
 const OUTCOMES: Record<string, [Tone, string]> = {
@@ -16,6 +16,7 @@ const OUTCOMES: Record<string, [Tone, string]> = {
   rejected: ["neutral", "No theft found"],
   not_found: ["neutral", "Payment not found"],
   private: ["neutral", "Nothing shared"],
+  shared: ["good", "Identity proven"],
   no_freeze: ["neutral", "Nothing was frozen"],
   released: ["good", "Money released"],
   release_refused: ["neutral", "Release refused"],

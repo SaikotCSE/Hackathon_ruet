@@ -1,6 +1,7 @@
 """The real engine and a real database against an invented city: what happens when things go wrong."""
 
 import asyncio
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -17,18 +18,21 @@ from app.db import Database
 from app.engine import actions, worker
 from app.engine.actions import ActionSender
 from app.engine.assess import Opinion
+from app.engine.questions import Choice, ReadyAnswer
 from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
 from app.engine.run import Services
 from app.engine.tables import Action, ActionStatus, Case, Correction, Freeze, Step
 from app.engine.timeline import StepKind
 from app.engine.worker import Engine
-from app.engine.writing import SecondOpinion
+from app.engine.writing import Match, SecondOpinion, StoryCheck
 from app.main import migrate
+from app.portal.access import Viewer
+from app.portal.case_routes import list_messages
 from app.portal.correction_routes import opposite_decision
 from app.portal.tables import Role, User
 from app.seed import seed
-from tests.fake_city import MINUTE, FakeCity, FakeLlm
-from tests.people import MULE, VICTIM, paid
+from tests.fake_city import BALANCE, CODE, MINUTE, FakeCity, FakeLlm
+from tests.people import MULE, VICTIM, minute, paid
 
 THEFT = paid("TX-700001", VICTIM, MULE, 40_000, -4)
 WORDS = "Someone took my money"
@@ -321,6 +325,74 @@ def test_victims_whose_money_reached_the_same_account_are_linked(quick):
         assert sorted(step.case_id for step in links) == [one.id, two.id]
 
     play(scenario, payments=(THEFT, other_theft))
+
+
+def test_only_the_full_check_opens_an_account_to_a_caller(quick):
+    """City Notice 2: the code from the owner's phone and real knowledge of the account, or nothing is shared."""
+    last_week, tonight = -7 * 24 * 60, -30
+    older, newer = "I got 7,500 last week", "I sent 3,200 tonight"
+    callers = [
+        # code, what they know, when the SIM was changed, outcome
+        (CODE, older, None, "shared"),
+        (CODE, "A salary, but I don't know how much", None, "private"),
+        ("My husband has the phone", older, None, "private"),
+        # Whoever swapped the SIM gets the code, and knows the payments they made themselves.
+        (CODE, newer, minute(-60), "private"),
+        (CODE, older, minute(-60), "shared"),
+    ]
+    payments, answers = [], {}
+    for n, (code, knows, _, _) in enumerate(callers):
+        payments += [paid(f"TX-80000{n}", "NB-0200", f"DW-010{n}", 7_500, last_week)]
+        payments += [paid(f"TX-90000{n}", f"DW-010{n}", "NB-0201", 3_200, tonight)]
+        answers |= {(f"MSG-{n}", "ONE_TIME_CODE"): code, (f"MSG-{n}", "RECENT_ACTIVITY"): knows}
+    asks = reading(Story.NOT_SAID).model_copy(
+        update={"topic": Topic.OTHER_PERSONS_ACCOUNT, "for_someone_else": True, "wants_account_details": True}
+    )
+    llm = FakeLlm(read_message=asks, compare_story=StoryCheck(match=Match.MATCHES, because="It fits."))
+
+    async def scenario(db, city):
+        city.new_sims = {f"DW-010{n}": sim for n, (_, _, sim, _) in enumerate(callers) if sim}
+        engine = start(db, city, llm)
+        await city.begin("BCB", "DOEL")
+        for n in range(len(callers)):
+            await city.write(f"MSG-{n}", "BCB", f"BC-010{n}", f"Please tell me about DW-010{n}", None)
+        await city.until_the_end()
+        await engine.stop()
+        cases = {case.city_case_id: case for case in await rows(db, city, Case)}
+        for n, (_, _, sim, outcome) in enumerate(callers):
+            case, sent = cases[f"K-MSG-{n}"], city.closings[f"K-MSG-{n}"]["message_to_caller"]
+            assert case.outcome == outcome, n
+            assert (f"{BALANCE:,} Tk" in sent) == (outcome == "shared")
+            # What the caller heard is theirs. Our own record shows only that they heard it.
+            assert f"{BALANCE:,}" not in case.message_to_caller + case.report_to_bank
+            assert bool(case.unsure) == (outcome == "shared" and sim is not None)
+
+    play(scenario, answers, payments)
+
+
+def test_an_answer_about_the_customers_own_money_is_read_only_by_their_bank(quick):
+    asks = reading(Story.NOT_SAID).model_copy(update={"topic": Topic.QUESTION, "questions": ["What is my balance?"]})
+    llm = FakeLlm(
+        read_message=asks,
+        choose_documents=Choice(document_ids=[], about_own_account=True),
+        answer_question=ReadyAnswer(found=True, answer=f"Your balance is {BALANCE:,} Tk.", source_ids=[]),
+    )
+
+    async def scenario(db, city):
+        engine = start(db, city, llm)
+        await city.begin("BCB")
+        await city.write("MSG-1", "BCB", VICTIM, "What is my balance?", None)
+        await city.until_the_end()
+        await engine.stop()
+        async with db.transaction() as session:
+            run = await session.scalar(select(RunSession.id).where(RunSession.server == city.url))
+        [for_bank] = await list_messages(run, Viewer(1, "o@example.test", Role.OFFICER, "BCB", "BCB", None), db)
+        [for_admin] = await list_messages(run, Viewer(2, "a@example.test", Role.ADMIN, None, None, None), db)
+        assert for_bank["reply"] == city.replies["MSG-1"] == f"Your balance is {BALANCE:,} Tk."
+        assert for_admin["reply"] is None and for_admin["reply_is_private"]
+        assert f"{BALANCE:,}" not in json.dumps(for_admin, default=str)
+
+    play(scenario)
 
 
 def test_an_officers_correction_changes_a_later_similar_case_and_is_shown_there(quick):

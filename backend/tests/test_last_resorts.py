@@ -24,8 +24,8 @@ def test_we_wait_for_the_city_and_the_database_but_not_for_our_own_bugs():
 
 
 def test_every_fixed_reply_exists_in_all_three_languages():
-    amounts = {"frozen": "1 Tk", "stolen": "2 Tk", "amount": "3 Tk", "count": "4"}
+    values = dict.fromkeys(("frozen", "stolen", "amount", "count", "balance", "payments"), "7")
     for name in _TEXTS:
-        replies = {ready_text(name, language, **amounts) for language in Language}
+        replies = {ready_text(name, language, **values) for language in Language}
         assert len(replies) == 3
         assert not any("{" in reply for reply in replies)

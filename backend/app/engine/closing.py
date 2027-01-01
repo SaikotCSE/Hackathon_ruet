@@ -7,7 +7,7 @@ from sqlalchemy import update
 from app.city.client import CityError
 from app.engine.casefile import CaseFile
 from app.engine.reading import Language
-from app.engine.report import write_report
+from app.engine.report import outcome_name, write_report
 from app.engine.tables import CaseKind, Message
 from app.engine.templates import ready_text
 from app.engine.timeline import StepKind, add_step, taka
@@ -24,6 +24,7 @@ class Outcome(StrEnum):
     REJECTED = "rejected"
     NOT_FOUND = "not_found"
     PRIVATE = "private"
+    SHARED = "shared"  # the caller passed the full check of City Notice 2
     NO_FREEZE = "no_freeze"
     RELEASED = "released"
     RELEASE_REFUSED = "release_refused"
@@ -37,6 +38,7 @@ _CITY_OUTCOME = {
     Outcome.REJECTED: "REJECTED",
     Outcome.NOT_FOUND: "REJECTED",
     Outcome.PRIVATE: "REJECTED",
+    Outcome.SHARED: "REJECTED",  # the city has no better value for "not a theft, and answered"
     Outcome.NO_FREEZE: "REJECTED",
     Outcome.RELEASED: "RELEASED",
     Outcome.RELEASE_REFUSED: "RELEASE_REFUSED",
@@ -50,21 +52,30 @@ async def close_case(
     stolen: int = 0,
     frozen: int = 0,
     amount: int = 0,
+    for_customer_only: dict[str, str] | None = None,
     trace: Trace | None = None,
     reasons_for_bank: list[str] | None = None,
     evidence: list[str] | None = None,
 ) -> None:
-    """Texts are saved before the case is closed, so a retry sends the same words."""
+    """Texts are saved before the case is closed, so a retry sends the same words.
+
+    What is `for_customer_only` is sent, but our own records show dots in its place.
+    """
     run, case = file.run, file.case
     first = file.messages[0]
     texts = case.facts.get("closing")
     if texts is None:
-        amounts = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
-        report = write_report(file, outcome, trace, reasons_for_bank or [])
-        texts = {"caller": _for_caller(file, outcome, amounts), "bank": report}
+        values = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
+        secret = for_customer_only or {}
+        texts = {
+            "caller": _for_caller(file, outcome, values | secret),
+            "on_record": _for_caller(file, outcome, values | dict.fromkeys(secret, "•••")),
+            "bank": write_report(file, outcome, trace, reasons_for_bank or []),
+        }
         await file.remember(closing=texts)
-    about_relative = _writes_for_someone_else(first) and outcome != Outcome.PRIVATE
-    message = ready_text("RELATIVE", language_of(first)) if about_relative else texts["caller"]
+    message, on_record = texts["caller"], texts["on_record"]
+    if _writes_for_someone_else(first) and outcome not in (Outcome.PRIVATE, Outcome.SHARED):
+        message = on_record = ready_text("RELATIVE", language_of(first))
     closing = {
         "outcome": _CITY_OUTCOME[outcome],
         "message_to_caller": message,
@@ -81,24 +92,23 @@ async def close_case(
             session,
             outcome=outcome,
             closed_at=run.now,
-            message_to_caller=message,
+            message_to_caller=on_record,
             report_to_bank=texts["bank"],
             urgent=None,
         )
-        await session.execute(update(Message).where(Message.id == first.id).values(reply=message, replied_at=run.now))
+        await session.execute(update(Message).where(Message.id == first.id).values(reply=on_record, replied_at=run.now))
         add_step(
             session,
             run,
             StepKind.CLOSED,
-            f"Closed the case: {outcome.replace('_', ' ')}",
+            f"Closed the case: {outcome_name(outcome).lower()}",
             texts["bank"],
             case_id=case.id,
             evidence=closing["evidence"],
             unsure=case.unsure,
         )
     for other in file.messages[1:]:
-        text = ready_text("RELATIVE", language_of(other)) if _writes_for_someone_else(other) else texts["caller"]
-        await send_reply(file, other, text)
+        await send_reply(file, other, _for_another_caller(other, outcome, texts["caller"]))
 
 
 async def close_unfinished(file: CaseFile) -> None:
@@ -150,13 +160,20 @@ def _writes_for_someone_else(message: Message) -> bool:
     return bool((message.reading or {}).get("for_someone_else"))
 
 
-def _for_caller(file: CaseFile, outcome: Outcome, amounts: dict[str, str]) -> str:
-    """Fixed texts that people checked, so nothing about another person can slip into a reply."""
+def _for_another_caller(message: Message, outcome: Outcome, text: str) -> str:
+    """Several people can write about one case. Details are only for the one who passed the check."""
+    if outcome == Outcome.SHARED:
+        return ready_text("PRIVATE", language_of(message))
+    return ready_text("RELATIVE", language_of(message)) if _writes_for_someone_else(message) else text
+
+
+def _for_caller(file: CaseFile, outcome: Outcome, values: dict[str, str]) -> str:
+    """Fixed texts, so nothing about another person can slip into a reply."""
     earlier = _earlier_payments(file) if outcome == Outcome.REJECTED else 0
     name = "REJECTED_PAID_BEFORE" if earlier else outcome.name
     if outcome == Outcome.REJECTED and any(freeze.status == "RELEASED" for freeze in file.freezes):
         name = "REJECTED_GIVEN_BACK"
-    return ready_text(name, language_of(file.main_message), count=str(earlier), **amounts)
+    return ready_text(name, language_of(file.main_message), count=str(earlier), **values)
 
 
 def _earlier_payments(file: CaseFile) -> int:

@@ -205,11 +205,15 @@ def read_without_model(text: str, transfer_ref: str | None) -> Reading:
 
 
 def largest_amount(text: str) -> int | None:
-    """The largest sum of money in a text: '85 hajar' is 85,000 and '1,30,000' is 130,000."""
+    return max(amounts_in(text), default=None)
+
+
+def amounts_in(text: str) -> list[int]:
+    """The sums of money in a text: '85 hajar' is 85,000 and '1,30,000' is 130,000."""
     plain = TRANSFER_ID.sub(" ", ACCOUNT_ID.sub(" ", text.translate(_BANGLA_DIGITS)))
     amounts = []
     for number, unit in _AMOUNT.findall(plain):
         value = float(number.replace(",", "") or 0) * _MULTIPLIER.get(unit.lower(), 1)
         if value >= 100:
             amounts.append(int(value))
-    return max(amounts, default=None)
+    return amounts

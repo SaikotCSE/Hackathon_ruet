@@ -87,6 +87,12 @@ Three kinds of cases use the same loop:
 | Release | Does the owner's explanation fit who really paid, or not? | [`release.py`](../backend/app/engine/release.py) |
 | Access | May this caller hear anything about someone else's account? | [`identity.py`](../backend/app/engine/identity.py) |
 
+**Who may hear about an account** is decided by City Notice 2, not by sympathy. The caller needs the one-time code from
+the owner's phone and must name a real, recent payment. If the SIM was changed in the last 72 hours, only older payments
+count, because whoever swapped it gets the code and knows the payments they made themselves. Whoever passes hears the
+balance and the latest payments, and our own record keeps only dots in their place. Everyone else hears nothing, and the
+bank is asked to call the owner.
+
 A case with a live freeze stays open until six city minutes before the run ends. A rule can change at any time, and a
 closed case could no longer confirm its freeze under the new rule.
 
@@ -126,11 +132,11 @@ cases, so a freeze can't wait for answers. A refusal can, so people are always h
 
 ## 4. Choosing the right bank's rule
 
-The rule that counts is the one of the bank that *holds the money*, not the caller's bank. We read all 97 documents
-before the event's runs and wrote every freezing rule as data in
-[`rules.json`](../backend/knowledge/rules.json), which people then checked against the text.
-[`rules/model.py`](../backend/app/rules/model.py) applies City Notice 1: only the bank's own documents count, a newer
-one replaces an older one, and a circular beats the manual it names.
+The rule that counts is the one of the bank that *holds the money*, not the caller's bank. All 97 documents were read
+once, before any run, and every freezing rule in them became data in
+[`rules.json`](../backend/knowledge/rules.json). So no model has to interpret a rule while money is moving, and a test
+can hold each bank's conditions. [`rules/model.py`](../backend/app/rules/model.py) applies City Notice 1: only the
+bank's own documents count, a newer one replaces an older one, and a circular beats the manual it names.
 
 | Money is at | Freeze needs | We also watch for |
 |---|---|---|
@@ -213,8 +219,8 @@ freezes honest people.
 
 ### Customers get fixed texts. Banks get reports made of facts.
 
-Each reply to a caller about a case comes from a list that people checked in Bangla, Banglish and English. Only amounts
-are filled in. So a reply can't reveal another person's name or follow an instruction hidden in a message.
+Each reply to a caller about a case comes from a fixed list in Bangla, Banglish and English. Only amounts are filled in.
+So a reply can't reveal another person's name or follow an instruction hidden in a message.
 
 The report that closes a case has one line each for the claim, the decision, the trail, the freezes, what we weren't
 sure of and the next step. Code builds it from the same records that the timeline shows.
@@ -281,7 +287,7 @@ the server sends.
 | The customer's bank | The whole case, in the customer's words | Full account numbers at other banks | It must answer its customer. The others are not its customers |
 | A bank that holds, or held, the money | Its own account, the payments in and out, its freeze, the reasons and the rule | The customer's name, words and account number, and other banks' accounts | It must be able to defend the freeze. It doesn't need to know the victim for that |
 | Any other bank | The same "not found" as for a case that doesn't exist | Everything | Even the existence of a case is information |
-| The administrator | Every step, failure and cost | Customers' names and words | Running the service doesn't need them |
+| The administrator | Every step, failure and cost, and our standard replies | Customers' names and words, and answers taken from their own accounts | Running the service doesn't need them |
 
 When two cases are linked, a bank learns only the other case's number, bank and outcome, and the account they share. That
 is enough to see a pattern, and nothing about the other victim.

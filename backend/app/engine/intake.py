@@ -25,6 +25,15 @@ _KIND_OF_TOPIC = {
 }
 
 
+_TOPIC_NAMES = {
+    Topic.THEFT: "a theft report",
+    Topic.RELEASE: "a request to release money",
+    Topic.OTHER_PERSONS_ACCOUNT: "a question about someone else's account",
+    Topic.QUESTION: "an ordinary question",
+    Topic.NOTHING_TO_DO: "nothing to act on",
+}
+
+
 class Intake:
     def __init__(self, run: Run) -> None:
         self._run = run
@@ -90,7 +99,7 @@ class Intake:
                 session,
                 self._run,
                 StepKind.READING,
-                f"Read the message as: {reading.topic.replace('_', ' ').lower()}",
+                f"Read the message as {_TOPIC_NAMES[reading.topic]}",
                 " ".join(details),
                 message_row_id=message.id,
                 unsure=unsure,

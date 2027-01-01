@@ -132,6 +132,7 @@ export interface ListedMessage extends CustomerMessage {
   case_id: number | null;
   in_case: boolean;
   sources: string[];
+  reply_is_private: boolean;
   unsure: string | null;
 }
 

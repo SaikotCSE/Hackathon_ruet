@@ -10,7 +10,7 @@ import { useSession } from "../session";
 const TOPICS: Record<string, string> = {
   THEFT: "Theft report",
   RELEASE: "Release request",
-  OTHER_PERSONS_ACCOUNT: "Asks about someone else",
+  OTHER_PERSONS_ACCOUNT: "Asks about another account",
   QUESTION: "Question",
   NOTHING_TO_DO: "Nothing to do",
 };
@@ -64,6 +64,8 @@ function MessageCard({ message }: { message: ListedMessage }) {
           <p className="muted small">Our latest reply{message.replied_at && `, ${shortTime(message.replied_at)}`}</p>
           <blockquote className="ours">{message.reply}</blockquote>
         </>
+      ) : message.reply_is_private ? (
+        <p className="muted">Answered from the customer's own records, so only their bank can read it.</p>
       ) : (
         <p className="flag bad">Not answered yet</p>
       )}

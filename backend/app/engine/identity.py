@@ -1,7 +1,8 @@
 """One pass over a case where someone asks about an account that isn't theirs.
 
 City Notice 2 asks for a full check before anything is shared: the one-time code sent to the
-account's registered phone, and a correct account of its recent activity.
+account's registered phone, and a correct account of its recent activity. Whoever passes it hears
+the balance and the latest payments. Everybody else hears nothing, whatever the relationship.
 """
 
 import re
@@ -11,7 +12,7 @@ from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
 from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
-from app.engine.reading import ACCOUNT_ID, find_ids
+from app.engine.reading import ACCOUNT_ID, amounts_in, find_ids
 from app.engine.signs import earlier_dealings
 from app.engine.tables import ActionStatus
 from app.engine.timeline import StepKind, taka
@@ -21,6 +22,7 @@ from app.llm.recorder import Subject
 
 _LOOK_AGAIN = timedelta(minutes=2)
 _SIM_TOO_NEW = timedelta(hours=72)
+_RECENT = 12  # payments
 
 
 class AccessCase:
@@ -50,9 +52,9 @@ class AccessCase:
         problem = await self._what_is_wrong(account, code, payments)
         if problem:
             return await self._refuse(problem)
-        return await self._refuse(
-            "The caller passed the full check. We still share no details in writing, so the branch takes over."
-        )
+        if account.balance is None or self.message is not self.file.messages[0]:
+            return await self._refuse("The caller passed the full check, but only the branch can answer this one.")
+        return await self._share(account, payments)
 
     def _wait(self) -> datetime:
         return min(self.run.now + _LOOK_AGAIN, self.run.closing_time)
@@ -128,21 +130,50 @@ class AccessCase:
         digits = re.sub(r"\D", "", answer.text.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))) if answer else ""
         if code not in digits:
             return "The caller couldn't give the one-time code sent to the owner's phone."
-        if account.sim_changed and self.run.now - account.sim_changed <= _SIM_TOO_NEW:
-            return "The SIM was changed in the last 72 hours, so the code doesn't prove who is calling."
+        if self._has_new_sim(account):
+            # Whoever swapped the SIM gets the code, and knows the payments they made themselves.
+            payments = tuple(p for p in payments if p.at < account.sim_changed)
+        recent = payments[-_RECENT:]
         activity = self.file.answer("RECENT_ACTIVITY")
-        facts = [
-            f"{taka(p.amount)} {'in' if p.target == account.id else 'out'} on {p.at:%d %B}" for p in payments[-12:]
-        ]
+        wrong = "The caller gave the code but couldn't correctly describe the account's recent activity."
+        if activity is None or not {p.amount for p in recent} & set(amounts_in(activity.text)):
+            return wrong
         check = await compare_story(
             self.run.services.llm,
-            facts,
-            [f"The caller describes the account's activity: {activity.text if activity else '(no answer)'}"],
+            [f"{taka(p.amount)} {'in' if p.target == account.id else 'out'} on {p.at:%d %B}" for p in recent],
+            [f"The caller describes the account's activity: {activity.text}"],
             Subject(self.run.session_id, self.case.id),
         )
-        if check is None or check.match != Match.MATCHES:
-            return "The caller gave the code but couldn't correctly describe the account's recent activity."
-        return None
+        return None if check and check.match == Match.MATCHES else wrong
+
+    def _has_new_sim(self, account: AccountRecord) -> bool:
+        return account.sim_changed is not None and self.run.now - account.sim_changed <= _SIM_TOO_NEW
+
+    async def _share(self, account: AccountRecord, payments: tuple[Payment, ...]) -> None:
+        why = "The caller gave the code from the owner's phone and described payments that are in the records."
+        unsure = (
+            "The SIM was changed in the last 72 hours, so we relied on what the caller knows about older payments."
+            if self._has_new_sim(account)
+            else None
+        )
+        await self.file.save(summary="Asked for details of an account and passed the full check.", unsure=unsure)
+        await self.file.note(
+            StepKind.DECISION,
+            "Decided to share the balance and the latest payments",
+            why,
+            documents=("CN-02",),
+            unsure=unsure,
+        )
+        latest = ", ".join(
+            f"{'+' if p.target == account.id else '-'}{taka(p.amount)} ({p.at:%d/%m %H:%M})" for p in payments[-3:]
+        )
+        await close_case(
+            self.file,
+            Outcome.SHARED,
+            for_customer_only={"balance": taka(account.balance), "payments": latest},
+            reasons_for_bank=[why, "We told them the balance and the latest payments, and keep no copy of that here."],
+            evidence=[account.id, *self.file.statement_evidence()],
+        )
 
     async def _refuse(self, why: str) -> None:
         await self.file.save(summary="Asked for details of someone else's account.")

@@ -19,6 +19,8 @@ from app.portal.tables import Notice
 from app.rules.book import LibraryDocument, document_from_event, documents_for_answers
 
 _MAX_DOCUMENTS = 4
+# Named as a source when the customer's own records helped. Only their bank may read such an answer.
+OWN_ACCOUNT = "OWN ACCOUNT"
 _BANGLA_LETTER = re.compile("[\u0985-\u09df]")
 
 
@@ -79,7 +81,8 @@ async def answer_question(run: Run, message: Message) -> Answered:
     chosen = [documents[i] for i in (choice.document_ids if choice else []) if i in documents][:_MAX_DOCUMENTS]
     notices = await _notices(run, message.bank)
     sources = _as_text(chosen, notices, run.now)
-    own = await _own_accounts(run, message) if choice is None or choice.about_own_account else "(not needed)"
+    needs_records = choice is None or choice.about_own_account
+    own = await _own_accounts(run, message) if needs_records else "(not needed)"
     content = f"{today}\n\nSOURCES\n{sources}\n\nOWN ACCOUNT\n{own}\n\n{question}"
     written = None
     for reminder in ("", "\n\nYour last answer used the wrong letters. Follow LANGUAGE."):
@@ -97,7 +100,7 @@ async def answer_question(run: Run, message: Message) -> Answered:
             sources=used,
             unsure="The bank's documents and notices don't answer this, so we said so instead of guessing.",
         )
-    return Answered(text=written.answer, sources=used)
+    return Answered(text=written.answer, sources=[*used, OWN_ACCOUNT] if needs_records else used)
 
 
 async def _documents(run: Run, bank: str) -> list[LibraryDocument]:
