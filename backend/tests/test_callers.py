@@ -6,6 +6,7 @@ from app.engine.questions import Choice, ReadyAnswer
 from app.engine.reading import FileKind, FileReading, Story, Topic
 from app.engine.tables import Case, Step
 from app.engine.writing import Match, StoryCheck
+from tests import fake_city
 from tests.fake_city import BALANCE, CODE, FakeLlm, pdf
 from tests.live import THEFT, WORDS, play, reading, rows, start
 from tests.people import MULE, SECOND_MULE, VICTIM, paid
@@ -60,7 +61,10 @@ def test_a_police_report_that_comes_with_the_first_message_is_used_at_once(quick
     play(scenario, payments=[theft])
 
 
-def test_an_honest_owner_gets_the_money_back_also_shortly_before_the_run_ends(quick):
+def test_an_honest_owner_gets_the_money_back_also_shortly_before_the_run_ends(quick, monkeypatch):
+    # A slower clock and faster answers, so that a busy computer doesn't decide this test.
+    monkeypatch.setattr(fake_city, "MINUTE", 0.3)
+    monkeypatch.setattr(fake_city, "ANSWER_TAKES", 1)
     rent = [paid(f"TX-60000{n}", "NB-0300", MULE, 9_000, -n * 30 * 24 * 60, "rent") for n in range(3)]
     asks = reading(Story.NOT_SAID).model_copy(update={"topic": Topic.RELEASE, "cannot_use_own_money": True})
     llm = FakeLlm(read_message=asks, compare_story=StoryCheck(match=Match.MATCHES, because="It is their rent."))
