@@ -136,3 +136,14 @@ async def test_total_silence_ends_at_the_deadline(city):
     with pytest.raises(NoModelAvailable):
         await router().ask(PROMPT, Verdict, Pace(patience=0.05, deadline=0.3))
     assert time.monotonic() - started < 1
+
+
+def test_a_mistyped_key_is_retired_but_a_malformed_question_is_not():
+    def error(status: int, reason: str | None = None) -> gemini.GeminiError:
+        details = [{"reason": reason}] if reason else []
+        body = {"error": {"status": "INVALID_ARGUMENT", "message": "no", "details": details}}
+        return gemini._error_from(httpx.Response(status, json=body))
+
+    assert isinstance(error(400, "API_KEY_INVALID"), KeyRejected)
+    assert isinstance(error(403), KeyRejected)
+    assert isinstance(error(400), gemini.BadAnswer)

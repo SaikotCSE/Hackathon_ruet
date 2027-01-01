@@ -166,6 +166,12 @@ _THEFT_WORDS = re.compile(
     r"stolen|theft|fraud|scam|hack|cheat|churi|chole ge|kete ni|gese|protarona|batpar|চুরি|প্রতার|চলে গে|কেটে নি|হ্যাক",
     re.IGNORECASE,
 )
+# Common Bangla words in Latin letters. Two of them make a message Banglish and not English.
+_BANGLISH_WORDS = re.compile(
+    r"\b(?:ami|amar|amake|apni|apnar|apnara|bhai|vai|taka|theke|ache|gese|kore|korte|koren|hobe|hoise|kothay|koto|"
+    r"kobe|keno|ekhon|ekta|ekjon|diben|parchi|thakbe|bolen|janan|lagbe|shomoy|nai|na|ki|ar|er)\b",
+    re.IGNORECASE,
+)
 _AMOUNT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(hajar|hazar|হাজার|k\b|lakh|lac|লাখ)?", re.IGNORECASE)
 _MULTIPLIER = {"hajar": 1_000, "hazar": 1_000, "হাজার": 1_000, "k": 1_000, "lakh": 100_000, "lac": 100_000}
 _MULTIPLIER["লাখ"] = 100_000
@@ -179,11 +185,11 @@ def read_without_model(text: str, transfer_ref: str | None) -> Reading:
         topic = Topic.THEFT
     else:
         topic = Topic.QUESTION
-    is_bangla = bool(re.search(r"[\u0980-\u09ff]", text))
+    is_banglish = len(set(_BANGLISH_WORDS.findall(text.lower()))) >= 2
     return Reading(
         topic=topic,
         story=Story.NOT_SAID,
-        language=Language.BANGLA if is_bangla else Language.ENGLISH,
+        language=_by_script(text, Language.BANGLISH if is_banglish else Language.ENGLISH),
         summary="Read by keywords only, because no language model was available.",
         amount_total=largest_amount(text),
         payment_count=None,

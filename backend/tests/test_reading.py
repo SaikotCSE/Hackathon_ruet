@@ -34,3 +34,14 @@ def test_without_a_model_a_message_about_a_payment_still_opens_a_case():
     assert read_without_model("bhai dekhen to ki holo", "TX-1000001").topic == Topic.THEFT
     assert read_without_model("amar taka atke ache", None).topic == Topic.RELEASE
     assert read_without_model("What are your hours?", None).topic == Topic.QUESTION
+
+
+def test_without_a_model_people_are_still_answered_in_their_own_language():
+    for text, language in {
+        "Branch koyta theke khola thakbe?": Language.BANGLISH,
+        "amar card kaj kore na, ki korbo": Language.BANGLISH,
+        "Is the branch open on Sunday?": Language.ENGLISH,
+        "Where are you? My card is not working.": Language.ENGLISH,
+        "শাখা কখন খুলবে?": Language.BANGLA,
+    }.items():
+        assert read_without_model(text, None).language == language, text

@@ -5,11 +5,12 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
 from app.city.client import DidNotHappen, OutcomeUnknown
+from app.city.inbox import Inbox
 from app.city.tables import RunSession
 from app.config import get_settings
 from app.db import Database
@@ -18,7 +19,7 @@ from app.engine.actions import ActionSender
 from app.engine.assess import Opinion
 from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
 from app.engine.run import Services
-from app.engine.tables import Action, Case, Correction, Freeze, Step
+from app.engine.tables import Action, ActionStatus, Case, Correction, Freeze, Step
 from app.engine.timeline import StepKind
 from app.engine.worker import Engine
 from app.engine.writing import SecondOpinion
@@ -88,6 +89,17 @@ async def rows(db: Database, city: FakeCity, table) -> list:
         return list(await session.scalars(select(table).where(table.session_id == run).order_by(table.id)))
 
 
+async def leave_unfinished_work(db: Database, city: FakeCity) -> None:
+    """What a stopped service can leave behind: a request it hasn't sent and messages it hasn't read."""
+    [request] = [action for action in await rows(db, city, Action) if action.type == "REQUEST_FREEZE"]
+    async with db.transaction() as session:
+        await session.execute(update(Action).where(Action.id == request.id).values(status=ActionStatus.PLANNED))
+    city.deliver = Inbox(db, city.url, lambda _: None).store
+    for number in range(2, 10):
+        await city.write(f"MSG-{number}", "BCB", VICTIM, WORDS, THEFT.ref)
+    city.deliver = None
+
+
 TRICKED = FakeLlm(read_message=reading(Story.TRICKED))
 
 
@@ -127,6 +139,39 @@ def test_a_restart_in_the_middle_loses_nothing_and_repeats_nothing(quick):
         assert len(city.sent("REQUEST_FREEZE")) == 1
         assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
         assert [freeze.status for freeze in await rows(db, city, Freeze)] == ["ACTIVE"]
+
+    play(scenario)
+
+
+@pytest.mark.parametrize("we_are_away", [False, True])
+def test_a_new_run_with_an_old_name_ends_the_old_one_and_shares_nothing_with_it(quick, we_are_away):
+    async def scenario(db, city):
+        engine = start(db, city, TRICKED)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await asyncio.wait_for(city.freeze_requested.wait(), timeout=5)
+        if we_are_away:
+            await engine.stop()
+            await leave_unfinished_work(db, city)
+        city.restart()
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        if we_are_away:
+            engine = start(db, city, TRICKED)
+            await engine.resume()
+        await city.until_the_end()
+        await engine.stop()
+        async with db.transaction() as session:
+            query = select(RunSession).where(RunSession.server == city.url).order_by(RunSession.id)
+            runs = list(await session.scalars(query))
+            outcomes = [await session.scalar(select(Case.outcome).where(Case.session_id == run.id)) for run in runs]
+        assert [run.status for run in runs] == ["ended", "ended"]
+        assert outcomes == [None, "recovered"]
+        # Nothing of the old run reached the new one, not even a question about its requests.
+        assert len(city.sent("REQUEST_FREEZE")) == 1
+        assert not city.sent("LIST_REQUESTS")
+        assert set(city.replies) == {"MSG-1"}
+        assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
 
     play(scenario)
 

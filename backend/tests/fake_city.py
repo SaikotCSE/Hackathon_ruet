@@ -40,6 +40,15 @@ class FakeCity:
         self._over = asyncio.Event()
         self.freeze_requested = asyncio.Event()
         self._began = utc_now()
+        self._starts = 1
+
+    def restart(self) -> None:
+        """A city that starts again forgets its runs, and counts them from R-1 again."""
+        for task in self._background:
+            task.cancel()
+        deliver, starts = self.deliver, self._starts + 1
+        self.__init__(self.url, list(self.payments.values()), self.answers)
+        self.deliver, self._starts = deliver, starts
 
     # The story
 
@@ -49,7 +58,7 @@ class FakeCity:
     async def begin(self, *banks: str) -> None:
         self._began = utc_now()
         for bank in banks:
-            await self.emit("BANK_JOINED", bank=bank, token=f"{self.url}-{bank}")
+            await self.emit("BANK_JOINED", bank=bank, token=f"{self._starts}-{bank}")
         ends_at = START + timedelta(minutes=LENGTH)
         await self.emit(
             "RUN_STARTED", starts_at=START.isoformat(), ends_at=ends_at.isoformat(), seconds_per_minute=MINUTE

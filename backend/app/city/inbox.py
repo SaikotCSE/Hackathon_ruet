@@ -26,7 +26,7 @@ class Inbox:
         """Returns False for an event we already have. Waking the worker twice is harmless."""
         event = _storable(event)
         async with self._locks[event["run_id"]], self._db.transaction() as session:
-            run = await self._run_of(session, event)
+            run, replaced = await self._run_of(session, event)
             row = insert(Event).values(
                 session_id=run.id,
                 n=event["n"],
@@ -41,31 +41,40 @@ class Inbox:
                 ).returning(Event.times_received)
             )
         self._on_new_event(run.id)
+        if replaced is not None:
+            self._on_new_event(replaced.id)
         return count == 1
 
-    async def _run_of(self, session: AsyncSession, event: dict) -> RunSession:
-        """The latest session with this run id, or a new one when the event opens another run."""
+    async def _run_of(self, session: AsyncSession, event: dict) -> tuple[RunSession, RunSession | None]:
+        """The run this event belongs to and, if it takes over a used name, the unfinished run that it replaces."""
         run = await session.scalar(
             select(RunSession)
             .where(RunSession.server == self._server, RunSession.run_id == event["run_id"])
             .order_by(RunSession.id.desc())
             .limit(1)
         )
+        replaced = None
         joining = event["kind"] == "BANK_JOINED"
-        if run is not None and joining:
-            known_token = run.bank_tokens.get(event["bank"])
-            another_run = known_token not in (None, event["token"]) or (
-                known_token is None and run.status != RunStatus.JOINING
-            )
-            if another_run:
-                run = None
+        if run is not None and joining and await self._opens_another_run(session, run, event):
+            if run.status != RunStatus.ENDED:
+                # The city knows only the new run now, so the old one must not act any more.
+                run.status, replaced = RunStatus.ENDED, run
+            run = None
         if run is None:
             run = RunSession(server=self._server, run_id=event["run_id"], bank_tokens={})
             session.add(run)
         if joining:
             run.bank_tokens = {**run.bank_tokens, event["bank"]: event["token"]}
         await session.flush()
-        return run
+        return run, replaced
+
+    async def _opens_another_run(self, session: AsyncSession, run: RunSession, event: dict) -> bool:
+        """Each run gives a bank a new token and uses each event number once."""
+        token = run.bank_tokens.get(event["bank"])
+        if token is not None:
+            return token != event["token"]
+        number_used = select(Event.id).where(Event.session_id == run.id, Event.n == event["n"])
+        return run.status == RunStatus.ENDED or await session.scalar(number_used) is not None
 
 
 def _storable(value: Any) -> Any:

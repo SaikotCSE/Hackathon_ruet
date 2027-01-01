@@ -111,7 +111,9 @@ def _error_from(response: httpx.Response) -> GeminiError:
         error = {}
     if response.status_code == 429:
         return _quota_error(error.get("details", []))
-    if response.status_code in (401, 403):
+    # A mistyped or deleted key gets a 400, like a malformed question. Only the reason tells them apart.
+    reasons = {detail.get("reason") for detail in error.get("details", [])}
+    if response.status_code in (401, 403) or "API_KEY_INVALID" in reasons:
         return KeyRejected(error.get("status", "rejected"))
     if response.status_code >= 500:
         return Overloaded(error.get("status", str(response.status_code)))

@@ -199,7 +199,8 @@ events we missed.
 ### Runs never mix.
 
 Run names repeat, so everything belongs to our own run number. The token that a bank hands us tells two runs with the
-same name apart. Rule changes, links between cases and clocks stay inside their run.
+same name apart. When a new run takes over a name, the old one ends at once, because the city would apply its requests
+to the new run. Rule changes, links between cases and clocks stay inside their run.
 
 ### The trail is a replay, not a guess.
 
@@ -245,7 +246,9 @@ doesn't include.
 | A bank is unavailable | The request did not happen, so it is sent again with growing pauses. The case is marked urgent | Automatic test, and practice problems |
 | A bank doesn't answer | Nobody knows, so we look at its list of requests before repeating | Automatic test, and practice problems |
 | The best Gemini model is slow or overloaded | The next model starts after 4 seconds beside it, and the first valid answer wins | Seen all day on the free plan |
-| No model answers at all | Keywords decide what the message is, questions get "ask your branch", and cases are marked unsure | Automatic test |
+| No model answers at all | Keywords decide what the message is, questions get "ask your branch", and cases are marked unsure | Played a practice problem with only invalid keys: every message answered, every case closed with the right outcome |
+| One Gemini key is wrong or used up | It is set aside, for good or until its limit resets, and the next key takes over for the same model | Automatic test, and one of our own keys |
+| The city starts again in the middle of a run and counts from R-1 again | The new run ends the old one, and nothing is carried over | Automatic test, with our service running and with it away |
 | One event or case always fails | After four tries we go on without it, tell the customer to call the bank, and list it on the admin page | Automatic test |
 | A caller never answers | The case decides with what it has shortly before the run ends, and says what is missing | Practice cases |
 

@@ -130,9 +130,11 @@ class RunWorker:
             async with self._db.transaction() as session:
                 run = await session.get_one(RunSession, self._session_id)
                 seen = set(await session.scalars(select(Event.n).where(Event.session_id == run.id)))
-            # The oldest gap: everything after it is fetched again, and the inbox skips what we have.
-            first_gap = next((n for n in range(1, max(seen, default=0) + 2) if n not in seen), 1)
-            missed = [e for e in await self._city.events_after(run.run_id, first_gap - 1) if e["n"] not in seen]
+            events = await self._city.events_after(run.run_id, 0)
+            missed = [event for event in events if event["n"] not in seen]
+            if any(run.bank_tokens.get(e["bank"], e["token"]) != e["token"] for e in events if "token" in e):
+                # The name belongs to another run now. Its first event makes the inbox end this one.
+                missed = events
             for event in missed:
                 await self._inbox.store(event)
             if missed:
@@ -157,7 +159,7 @@ class RunWorker:
             await session.execute(update(RunSession).where(RunSession.id == self._session_id).values(**values))
 
     async def _process_events(self) -> str:
-        """Handle every stored event once, in the city's order."""
+        """Handle every stored event once, in the city's order, for as long as the run lasts."""
         while True:
             async with self._db.transaction() as session:
                 run = await session.get_one(RunSession, self._session_id)
@@ -170,7 +172,7 @@ class RunWorker:
                 )
             if self._run is None and run.clock_city is not None:
                 await self._go_live(run)
-            if not waiting:
+            if not waiting or run.status == RunStatus.ENDED:
                 return run.status
             for event in waiting:
                 await self._handle_or_give_up(event, run)
@@ -286,6 +288,8 @@ class RunWorker:
         )
         self._sender = ActionSender(self._run, self._action_finished)
         self._intake = Intake(self._run)
+        if run.status == RunStatus.ENDED:
+            return  # Its name may belong to another run by now, so nothing may be sent for it.
         await self._sender.resume()
         async with self._db.transaction() as session:
             open_cases = select(Case.id).where(Case.session_id == run.id, Case.closed_at.is_(None))
