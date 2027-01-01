@@ -10,10 +10,8 @@ from app.city.records import AccountRecord
 from app.engine.tables import Action, ActionStatus, Freeze
 from app.engine.timeline import taka
 from app.engine.trace import SMALL_PAYMENT, Holding
-from app.rules.model import BankRules, Evidence
+from app.rules.model import BankRules, Evidence, FreezeRule
 
-# A renewal takes about 6 city minutes, so ask well before a temporary freeze ends.
-RENEW_BEFORE = timedelta(minutes=10)
 _MAX_REQUESTS_PER_ACCOUNT = 6
 _UNFINISHED = (ActionStatus.PLANNED, ActionStatus.UNCERTAIN, ActionStatus.STARTED)
 
@@ -62,10 +60,14 @@ def plan_account(
     mine = [freeze for freeze in freezes if freeze.account_id == account.id]
     for freeze in mine:
         _look_after(freeze, rules, proof, holding, actions, now, plan)
-    requests = [a for a in actions if a.type == "REQUEST_FREEZE" and a.request["account_id"] == account.id]
-    pending = sum(
-        a.request["amount"] for a in requests if a.status in _UNFINISHED and not a.purpose.startswith("renew")
-    )
+    requests = [
+        action
+        for action in actions
+        if action.type == "REQUEST_FREEZE"
+        and action.request["account_id"] == account.id
+        and not action.purpose.startswith("renew")
+    ]
+    pending = sum(a.request["amount"] for a in requests if a.status in _UNFINISHED)
     secured = sum(f.amount for f in mine if f.status in ("STARTING", "ACTIVE", "UNDER_REVIEW"))
     amount = holding.remaining - secured - pending
     if account.available is not None:
@@ -108,6 +110,9 @@ def _request_freeze(
         plan.blocked.append(f"{account.bank} takes one freeze request per account in a case ({reason}).")
         return
     if choice.missing == {Evidence.APPROVAL}:
+        if _approval_refused(actions, account.id):
+            plan.blocked.append(f"The approval to freeze {taka(amount)} in {account.id} was refused.")
+            return
         plan.actions.append(
             Planned(
                 purpose=f"escalate {account.id} {amount}",
@@ -228,11 +233,22 @@ def _look_after(
         )
         return
     plan.missing |= missing
-    if freeze.ends_at and freeze.ends_at - now <= RENEW_BEFORE and rule.renewable and proof.statement:
-        plan.actions.append(_renewal(freeze, rules, evidence_by_kind, actions, now))
+    if rule.renewable and proof.statement and now >= _time_to_renew(freeze, rule, actions):
+        plan.actions.append(_renewal(freeze, rules, evidence_by_kind, now))
 
 
-def _renewal(freeze: Freeze, rules: BankRules, evidence_by_kind: dict, actions: list[Action], now: datetime) -> Planned:
+def _time_to_renew(freeze: Freeze, rule: FreezeRule, actions: list[Action]) -> datetime:
+    """After a third of the promised time: a renewal takes minutes, and a bank may end a freeze sooner than its
+    document says."""
+    accepted = [
+        a.finished_at
+        for a in actions
+        if a.type == "REQUEST_FREEZE" and (a.result or {}).get("freeze_id") == freeze.freeze_id
+    ]
+    return max(accepted, default=freeze.placed_at) + timedelta(minutes=rule.lasts_minutes) / 3
+
+
+def _renewal(freeze: Freeze, rules: BankRules, evidence_by_kind: dict, now: datetime) -> Planned:
     rule = rules.freeze_rule(freeze.basis)
     evidence = [ref for kind in Evidence if kind in rule.proof_for(freeze.amount) for ref in evidence_by_kind[kind]]
     request = {
@@ -253,6 +269,13 @@ def _renewal(freeze: Freeze, rules: BankRules, evidence_by_kind: dict, actions: 
         detail=f"It ends at {freeze.ends_at:%H:%M}, and the proof to make it permanent hasn't arrived.",
         evidence=tuple(evidence),
         documents=(freeze.basis,),
+    )
+
+
+def _approval_refused(actions: list[Action], account_id: str) -> bool:
+    return any(
+        a.type == "ESCALATE" and a.request["account_id"] == account_id and (a.result or {}).get("status") == "REFUSED"
+        for a in actions
     )
 
 

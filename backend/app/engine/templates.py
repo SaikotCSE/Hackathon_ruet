@@ -1,4 +1,4 @@
-"""Ready-made replies in the customer's language, for first answers and for when no model is available."""
+"""Every fixed reply, in the customer's language. People wrote and checked these, so a model can't say too much."""
 
 from app.engine.reading import Language
 
@@ -46,6 +46,26 @@ _TEXTS: dict[str, dict[Language, str]] = {
         "korun ar copy bank e din. Kono code ba PIN karo sathe share korben na.",
         B: "আমরা দুঃখিত। আপনার {stolen} কোথায় গেছে আমরা দেখেছি, কিন্তু ফ্রিজ করার আগেই টাকা চলে গেছে। থানায় GD করুন এবং কপি "
         "ব্যাংকে দিন। কোনো কোড বা PIN কারও সঙ্গে শেয়ার করবেন না।",
+    },
+    "SPENT": {
+        E: "We followed your {stolen}. It was used to pay a working business, and the rules protect an honest seller's "
+        "income, so we can't freeze it. Please file a police report (GD) and ask your bank's complaint desk for help.",
+        L: "Apnar {stolen} amra khuje dekhechi. Taka ta ekta cholti byabshay kena-kata te khoroch hoyeche. Shot "
+        "bikretar ay freeze kora niyome nei. Thanay GD korun ar bank er complaint desk er shahajjo nin.",
+        B: "আপনার {stolen} আমরা খুঁজে দেখেছি। টাকাটি একটি চলমান ব্যবসায় কেনাকাটায় খরচ হয়েছে। সৎ বিক্রেতার আয় ফ্রিজ করার নিয়ম নেই। "
+        "থানায় GD করুন এবং ব্যাংকের অভিযোগ ডেস্কের সাহায্য নিন।",
+    },
+    "REJECTED_PAID_BEFORE": {
+        E: "We checked your report against the bank's records. Your own account shows at least {count} earlier payments "
+        "to the same account, so the records don't show a theft and we did not freeze anyone's money. If this is about "
+        "goods or a service, please speak to the seller or use the bank's complaint desk. If you have new proof, write "
+        "to us again.",
+        L: "Apnar obhijog amra bank er record er sathe miliyechi. Apnar account theke ek-i account e age-o ontoto "
+        "{count} bar taka geche, tai record e churir proman nei ar karo taka freeze kora hoyni. Kena-kata niye shomossha "
+        "hole bikretar sathe ba bank er complaint desk e kotha bolun. Notun proman thakle abar likhun.",
+        B: "আপনার অভিযোগ আমরা ব্যাংকের রেকর্ডের সঙ্গে মিলিয়েছি। আপনার অ্যাকাউন্ট থেকে একই অ্যাকাউন্টে আগেও অন্তত {count} বার টাকা "
+        "গেছে, তাই রেকর্ডে চুরির প্রমাণ নেই এবং কারও টাকা ফ্রিজ করা হয়নি। কেনাকাটা নিয়ে সমস্যা হলে বিক্রেতা বা ব্যাংকের অভিযোগ ডেস্কে "
+        "কথা বলুন। নতুন প্রমাণ থাকলে আবার লিখুন।",
     },
     "REJECTED": {
         E: "We checked your report against the bank's records, and they don't show a theft, so we did not freeze "

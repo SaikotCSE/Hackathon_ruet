@@ -1,9 +1,9 @@
 """All rows of one case, loaded together at the start of each pass of its loop."""
 
 from dataclasses import dataclass
-from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import cast, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.run import Run
@@ -111,9 +111,12 @@ class CaseFile:
         async with self.run.services.db.transaction() as own_session:
             await own_session.execute(query)
 
-    async def remember(self, **facts) -> None:
-        await self.save(facts={**self.case.facts, **facts})
-
-
-def minutes_between(earlier: datetime, later: datetime) -> int:
-    return int((later - earlier).total_seconds() // 60)
+    async def remember(self, session: AsyncSession | None = None, **facts) -> None:
+        """Adds to the facts in the database itself, so another case's link is never overwritten."""
+        self.case.facts = {**self.case.facts, **facts}
+        query = update(Case).where(Case.id == self.case.id).values(facts=Case.facts.op("||")(cast(facts, JSONB)))
+        if session is not None:
+            await session.execute(query)
+            return
+        async with self.run.services.db.transaction() as own_session:
+            await own_session.execute(query)

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.run import Run
@@ -123,8 +123,7 @@ async def _freeze_answer(session: AsyncSession, run: Run, action: Action, result
         return
     ends_at = None
     if result["kind"] == "TEMPORARY":
-        rule = run.rules_of(action.bank).freeze_rule(basis)
-        ends_at = action.finished_at + timedelta(minutes=rule.lasts_minutes if rule and rule.lasts_minutes else 30)
+        ends_at = action.finished_at + await _how_long_it_lasts(session, run, action.bank, basis)
     freeze = await session.scalar(
         select(Freeze).where(Freeze.session_id == run.session_id, Freeze.freeze_id == result["freeze_id"])
     )
@@ -156,6 +155,17 @@ async def _freeze_answer(session: AsyncSession, run: Run, action: Action, result
     )
     lasts = f"It is temporary and ends at {ends_at:%H:%M} unless we confirm it." if ends_at else "It is permanent."
     _bank_says(session, run, action, f"{action.bank} froze {taka(amount)} in {account_id}", lasts, documents=(basis,))
+
+
+async def _how_long_it_lasts(session: AsyncSession, run: Run, bank: str, basis: str) -> timedelta:
+    """The document's promise, or less if the bank ended such a freeze sooner before. The API outranks documents."""
+    rule = run.rules_of(bank).freeze_rule(basis)
+    promised = timedelta(minutes=rule.lasts_minutes if rule and rule.lasts_minutes else 30)
+    lapsed = select(func.min(Freeze.ended_at - Freeze.placed_at)).where(
+        Freeze.basis == basis, Freeze.kind == "TEMPORARY", Freeze.status == "LAPSED"
+    )
+    seen = await session.scalar(lapsed)
+    return min(promised, seen) if seen else promised
 
 
 async def _confirm_answer(session: AsyncSession, run: Run, action: Action, result: dict) -> None:

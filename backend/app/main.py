@@ -23,7 +23,11 @@ from app.engine.run import Services
 from app.engine.worker import Engine
 from app.llm.recorder import Llm
 from app.llm.router import GeminiRouter
+from app.portal.admin_routes import router as admin_router
 from app.portal.auth_routes import router as auth_router
+from app.portal.case_routes import router as case_router
+from app.portal.correction_routes import router as correction_router
+from app.portal.document_routes import router as document_router
 from app.portal.notice_routes import router as notice_router
 from app.privacy import configure_logging
 from app.seed import seed
@@ -80,7 +84,15 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    for router in (event_router, auth_router, notice_router):
+    for router in (
+        event_router,
+        auth_router,
+        case_router,
+        notice_router,
+        document_router,
+        correction_router,
+        admin_router,
+    ):
         app.include_router(router)
 
     @app.get("/healthz", tags=["service"])

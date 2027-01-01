@@ -98,13 +98,20 @@ class BankRules(BaseModel):
     documents: list[RuleDocument]
 
     def choose_freeze(self, amount: int, have: set[Evidence]) -> FreezeChoice | None:
-        """Prefer a rule whose proof is complete, and among those a permanent freeze."""
+        """Prefer a rule whose proof is complete, and among those a permanent freeze.
+
+        When proof is missing, a rule that waits for a police report comes last: that takes the caller the longest.
+        """
         choices = [
             FreezeChoice(basis=doc.id, rule=doc.freeze, missing=doc.freeze.proof_for(amount) - have)
             for doc in self.documents
             if doc.freeze and (doc.freeze.max_total is None or amount <= doc.freeze.max_total)
         ]
-        return min(choices, key=lambda c: (len(c.missing), c.rule.is_temporary), default=None)
+        return min(
+            choices,
+            key=lambda c: (len(c.missing), Evidence.POLICE_REPORT in c.missing, c.rule.is_temporary),
+            default=None,
+        )
 
     def freeze_rule(self, basis: str) -> FreezeRule | None:
         return next((doc.freeze for doc in self.documents if doc.id == basis), None)

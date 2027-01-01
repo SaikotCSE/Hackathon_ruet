@@ -56,11 +56,13 @@ def assess(
     dealings: list[Payment],
     heard_story: bool,
     opinion: Opinion | None = None,
+    corrected: bool = False,
 ) -> Assessment:
     """Weigh one reported payment.
 
     `dealings` are payments between the same two accounts on earlier days. `heard_story` is True once
-    the caller has answered our questions, or has said that they can't.
+    the caller has answered our questions, or has said that they can't. `corrected` is True when an
+    officer once corrected a decision like the one we are about to make.
     """
     result = _weigh(
         payment,
@@ -69,6 +71,7 @@ def assess(
         receiver=receiver,
         dealings=dealings,
         opinion=opinion,
+        corrected=corrected,
     )
     if result.verdict == Verdict.NOT_THEFT and not heard_story:
         # A freeze can't wait, but a refusal can: people get the chance to explain first.
@@ -84,6 +87,7 @@ def _weigh(
     receiver: AccountCheck,
     dealings: list[Payment],
     opinion: Opinion | None,
+    corrected: bool,
 ) -> Assessment:
     conditions = (
         _confirmed(payment, from_own_account),
@@ -107,7 +111,9 @@ def _weigh(
             return Assessment(Verdict.THEFT, conditions, "The caller had paid this account before.")
         if warning and theft_story and opinion is None:
             return Assessment(Verdict.OPEN, conditions, "The records point both ways.")
-        return Assessment(Verdict.NOT_THEFT, conditions)
+        # A correction can't turn this into theft: the records still say otherwise.
+        unsure = "An officer corrected a similar decision, but these records contradict the caller."
+        return Assessment(Verdict.NOT_THEFT, conditions, unsure if corrected else None)
 
     if theft_story is False:
         if warning and opinion == Opinion.THEFT:
@@ -119,6 +125,8 @@ def _weigh(
         return Assessment(Verdict.NOT_THEFT, conditions)
 
     if warning:
+        if corrected and opinion == Opinion.NOT_THEFT:
+            return Assessment(Verdict.NOT_THEFT, conditions, "Decided with an officer's correction of a similar case.")
         unsure = None if theft_story else "The caller hasn't said how it happened."
         return Assessment(Verdict.THEFT, conditions, unsure)
 

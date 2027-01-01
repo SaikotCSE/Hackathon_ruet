@@ -150,7 +150,6 @@ class AccessCase:
         await close_case(
             self.file,
             Outcome.PRIVATE,
-            reasons_for_caller=["We have written down the caller's concern."],
             reasons_for_bank=[why, "Nothing about the account was shared."],
             evidence=[*self.case.facts.get("accounts", []), *self.file.statement_evidence()],
         )

@@ -12,12 +12,13 @@ from app.engine.actions import ActionSender
 from app.engine.assess import Assessment, Opinion, Verdict, assess
 from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
-from app.engine.links import other_trails
+from app.engine.lessons import find_lessons, theft_features
+from app.engine.links import link_cases, other_trails
 from app.engine.money import MoneyPlan, Proof, plan_account
 from app.engine.reading import Story, read_file
 from app.engine.search import Found, claimed_ids, claimed_total, match_payments
 from app.engine.signs import AccountCheck, Nature, check_account, earlier_dealings
-from app.engine.tables import Statement
+from app.engine.tables import CaseKind, Correction, Statement
 from app.engine.timeline import StepKind, taka
 from app.engine.trace import SMALL_PAYMENT, Payment, Trace, follow
 from app.engine.writing import second_opinion
@@ -46,6 +47,7 @@ class TheftCase:
         self.accounts: dict[str, AccountRecord] = {}
         self.payments: dict[str, tuple[Payment, ...]] = {}
         self.checks: dict[str, AccountCheck] = {}
+        self.features: dict[str, dict] = {}
 
     async def advance(self) -> datetime | None:
         """Returns the city time to look again, or None when the case is closed."""
@@ -59,6 +61,7 @@ class TheftCase:
             return await self._without_theft(found, assessments)
         trace = await self._follow(stolen)
         await self._write_down_trace(trace)
+        await link_cases(self.file)
         plans = await self._act(trace)
         await self._set_flags(trace, plans, found, assessments)
         return await self._close_or_wait(trace, plans, stolen)
@@ -195,13 +198,40 @@ class TheftCase:
                 "dealings": dealings,
                 "heard_story": heard,
             }
-            result = assess(payment, **arguments)
-            if heard and (result.verdict == Verdict.OPEN or dealings or self._story() == Story.DISPUTE):
-                opinion = await self._second_opinion(payment, result, check)
-                result = assess(payment, **arguments, opinion=opinion)
+            result = first = assess(payment, **arguments)
+            lessons = await self._find_lessons(payment, check, dealings)
+            corrected = any(lesson.verdict != result.verdict for lesson in lessons) and result.verdict != Verdict.OPEN
+            unclear = result.verdict == Verdict.OPEN or dealings or self._story() == Story.DISPUTE
+            if corrected or (heard and unclear):
+                opinion = await self._second_opinion(payment, result, check, lessons)
+                result = assess(payment, **arguments, opinion=opinion, corrected=corrected)
+            await self._write_down_lessons(payment, lessons, first, result)
             results[payment.ref] = result
         await self._write_down_decision(found.payments, results)
         return results
+
+    async def _find_lessons(self, payment: Payment, check: AccountCheck, dealings: list[Payment]) -> list[Correction]:
+        """What officers taught us about cases like this one."""
+        features = self.features[payment.ref] = theft_features(check, dealings, self._story())
+        banks = {self.case.bank, payment.target_bank}
+        return await find_lessons(self.run, self.case, CaseKind.THEFT, banks, features)
+
+    async def _write_down_lessons(
+        self, payment: Payment, lessons: list[Correction], first: Assessment, final: Assessment
+    ) -> None:
+        for lesson in lessons:
+            effect = (
+                f"With it, our decision changed from {first.verdict} to {final.verdict}."
+                if first.verdict != final.verdict
+                else "We looked again with it in mind, and the records still support our decision."
+            )
+            await self.file.note_once(
+                StepKind.LESSON,
+                f"Used an officer's correction on {payment.ref}",
+                f"About a similar case an officer wrote: “{lesson.lesson}” {effect.replace('_', ' ')}",
+                evidence=(payment.ref,),
+                about_bank=lesson.bank_id,
+            )
 
     def _has_heard(self, *questions: str) -> bool:
         """Waiting ends shortly before the run does, so a silent caller can't keep a case open."""
@@ -237,10 +267,12 @@ class TheftCase:
             history = self.payments[payment.source] = await self.run.records.payments(payment.source)
         return earlier_dealings(history, payment.source, payment.target, payment.at)
 
-    async def _second_opinion(self, payment: Payment, result: Assessment, check: AccountCheck) -> Opinion | None:
+    async def _second_opinion(
+        self, payment: Payment, result: Assessment, check: AccountCheck, lessons: list[Correction]
+    ) -> Opinion | None:
         """Ask the model once for each state of the evidence, and remember its answer."""
         answers = [s for s in self.file.statements if s.status == "AVAILABLE"]
-        key = f"{payment.ref}/{len(answers)}"
+        key = "/".join([payment.ref, str(len(answers)), *(f"correction {lesson.id}" for lesson in lessons)])
         known = self.case.facts.get("opinions", {})
         if key in known:
             return Opinion(known[key])
@@ -248,8 +280,9 @@ class TheftCase:
         facts += [sign.text for sign in check.signs]
         claims = [f"First message: {self.file.main_message.text}"]
         claims += [f"Answer about {s.info.lower().replace('_', ' ')}: {s.text}" for s in answers]
+        advice = [f"A similar case should have been judged {c.verdict.replace('_', ' ')}: {c.lesson}" for c in lessons]
         view = await second_opinion(
-            self.run.services.llm, facts, claims, [], Subject(self.run.session_id, self.case.id)
+            self.run.services.llm, facts, claims, advice, Subject(self.run.session_id, self.case.id)
         )
         if view is None:
             # Without a model the careful choice is to say so and let the plain rules decide.
@@ -261,7 +294,6 @@ class TheftCase:
             view.because,
             evidence=(payment.ref,),
             unsure=view.doubt,
-            private=True,
         )
         return view.opinion
 
@@ -277,7 +309,7 @@ class TheftCase:
         if verdicts == self.case.facts.get("verdicts"):
             return
         before = {ref: old["verdict"] for ref, old in self.case.facts.get("verdicts", {}).items()}
-        await self.file.remember(verdicts=verdicts)
+        await self.file.remember(verdicts=verdicts, features=list(self.features.values()))
         for payment in payments:
             result = results[payment.ref]
             if before.get(payment.ref) == result.verdict:
@@ -509,7 +541,7 @@ class TheftCase:
         if missing:
             doubts.append("Still waiting for: " + ", ".join(sorted(m.replace("_", " ") for m in missing)) + ".")
         unsure = " ".join(dict.fromkeys(doubt for doubt in doubts if doubt)) or None
-        summary = f"{taka(trace.stolen)} reported stolen. {taka(self._frozen_for_good())} frozen for good."
+        summary = f"{taka(trace.stolen)} reported stolen. {taka(self._frozen_for_good())} permanently frozen."
         if (urgent, unsure, summary) != (self.case.urgent, self.case.unsure, self.case.summary):
             await self.file.save(urgent=urgent, unsure=unsure, summary=summary)
 

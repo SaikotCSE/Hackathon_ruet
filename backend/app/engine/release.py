@@ -12,8 +12,9 @@ from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
 from app.engine.casefile import LIVE, CaseFile
 from app.engine.closing import Outcome, close_case
+from app.engine.lessons import find_lessons, release_features
 from app.engine.signs import earlier_dealings, usual_month
-from app.engine.tables import Case, Freeze
+from app.engine.tables import Case, CaseKind, Correction, Freeze
 from app.engine.timeline import StepKind, add_step, taka
 from app.engine.trace import CASH, Payment
 from app.engine.writing import Match, compare_story
@@ -125,9 +126,20 @@ class ReleaseCase:
         facts, regular, business, stolen = await self._weigh(freeze, account, payment)
         claims = [f"Message: {self.message.text}"]
         claims += [f"{s.info.lower().replace('_', ' ')}: {s.text}" for s in self.file.statements if s.text]
-        check = await compare_story(self.run.services.llm, facts, claims, Subject(self.run.session_id, self.case.id))
+        features = release_features(regular, business, stolen)
+        lessons = await find_lessons(self.run, self.case, CaseKind.RELEASE, {self.case.bank}, features)
+        advice = [
+            f"In a similar case the right answer was to {c.verdict.replace('_', ' ')}: {c.lesson}" for c in lessons
+        ]
+        subject = Subject(self.run.session_id, self.case.id)
+        check = await compare_story(self.run.services.llm, facts, claims, subject, advice)
         contradicted = check is not None and check.match == Match.CONTRADICTS
-        release = (regular or business) and not stolen and not contradicted
+        first = release = (regular or business) and not stolen and not contradicted
+        if lessons and check is not None and not stolen:
+            # A correction tips the scales, but only if the story also fits the records, or doesn't.
+            wanted = lessons[0].verdict == "release"
+            release = check.match == Match.MATCHES if wanted != first else first
+        await self._write_down_lessons(lessons, first, release)
         unsure = None
         if check is None:
             unsure = "No language model was available to compare the caller's words with the records."
@@ -137,9 +149,10 @@ class ReleaseCase:
             )
         decision = {"release": release, "facts": facts, "because": check.because if check else "", "unsure": unsure}
         async with self.run.services.db.transaction() as session:
+            ref = payment.ref if payment else None
+            await self.file.remember(session, release=decision, payment=ref, features=[features])
             await self.file.save(
                 session,
-                facts={**self.case.facts, "release": decision, "payment": payment.ref if payment else None},
                 unsure=unsure,
                 summary=f"{taka(freeze['amount'])} frozen in {account.id}. "
                 + ("The records support releasing it." if release else "The records don't support releasing it."),
@@ -154,9 +167,22 @@ class ReleaseCase:
                 evidence=[account.id, *([payment.ref] if payment else []), *self.file.statement_evidence()],
                 documents=self._release_documents(account.bank),
                 unsure=unsure,
-                private=True,
             )
         return decision
+
+    async def _write_down_lessons(self, lessons: list[Correction], first: bool, final: bool) -> None:
+        for lesson in lessons:
+            effect = (
+                "With it, we changed our decision."
+                if first != final
+                else "We looked again with it in mind, and the records still support our decision."
+            )
+            await self.file.note_once(
+                StepKind.LESSON,
+                "Used an officer's correction",
+                f"About a similar case an officer wrote: “{lesson.lesson}” {effect}",
+                about_bank=lesson.bank_id,
+            )
 
     async def _weigh(
         self, freeze: dict, account: AccountRecord, payment: Payment | None
@@ -225,11 +251,6 @@ class ReleaseCase:
             self.file,
             Outcome.RELEASE_REFUSED,
             amount=freeze["amount"],
-            reasons_for_caller=[
-                "What the caller told us about the money doesn't match the account's own records well enough.",
-                "Owning the account is not a reason to release it.",
-                "They can bring proof of who sent the money and why to their branch.",
-            ],
             reasons_for_bank=[*decision["facts"], decision["because"]],
             evidence=[freeze["account_id"], *self._payment_id(), *self.file.statement_evidence()],
         )
@@ -249,7 +270,6 @@ class ReleaseCase:
                 self.file,
                 Outcome.RELEASED,
                 amount=freeze["amount"],
-                reasons_for_caller=["The sender has paid this account before, as the caller said."],
                 reasons_for_bank=[*decision["facts"], decision["because"]],
                 evidence=last.request["evidence"],
             )

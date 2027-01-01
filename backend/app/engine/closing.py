@@ -13,7 +13,7 @@ from app.engine.tables import Message
 from app.engine.templates import ready_text
 from app.engine.timeline import StepKind, add_step, taka
 from app.engine.trace import SMALL_PAYMENT, Trace
-from app.engine.writing import write_closing
+from app.engine.writing import write_report
 from app.llm.recorder import Subject
 
 
@@ -44,8 +44,6 @@ _CITY_OUTCOME = {
     Outcome.RELEASED: "RELEASED",
     Outcome.RELEASE_REFUSED: "RELEASE_REFUSED",
 }
-_TEMPLATE = {outcome: outcome.name for outcome in Outcome} | {Outcome.SPENT: "LOST"}
-_SAFETY_ADVICE = "Advice: file a police report (GD) and keep a copy. Never share a code or PIN. Change the PIN now."
 
 
 async def close_case(
@@ -57,7 +55,6 @@ async def close_case(
     amount: int = 0,
     checks: Mapping[str, AccountCheck] | None = None,
     trace: Trace | None = None,
-    reasons_for_caller: list[str] | None = None,
     reasons_for_bank: list[str] | None = None,
     evidence: list[str] | None = None,
 ) -> None:
@@ -66,12 +63,10 @@ async def close_case(
     first = file.messages[0]
     texts = case.facts.get("closing")
     if texts is None:
-        for_caller = [
-            *_facts_for_caller(file, outcome, stolen, frozen, amount, trace),
-            *(reasons_for_caller or []),
-        ]
-        for_bank = [*_facts_for_bank(file, outcome, checks or {}, trace), *(reasons_for_bank or [])]
-        texts = await _write(file, outcome, for_caller, for_bank, stolen, frozen, amount)
+        facts = [*_facts_for_bank(file, outcome, checks or {}, trace), *(reasons_for_bank or [])]
+        report = await write_report(run.services.llm, facts, Subject(run.session_id, case.id))
+        amounts = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
+        texts = {"caller": _for_caller(file, outcome, amounts), "bank": report or " ".join(facts)}
         await file.remember(closing=texts)
     about_relative = _writes_for_someone_else(first)
     message = ready_text("RELATIVE", language_of(first)) if about_relative else texts["caller"]
@@ -131,92 +126,33 @@ def _writes_for_someone_else(message: Message) -> bool:
     return bool((message.reading or {}).get("for_someone_else"))
 
 
-async def _write(
-    file: CaseFile, outcome: Outcome, for_caller: list[str], for_bank: list[str], stolen: int, frozen: int, amount: int
-) -> dict[str, str]:
-    message = file.main_message
-    private_names = {
-        record.owner
-        for record in file.run.records.known_accounts()
-        if record.owner and record.customer_id != message.customer["id"]
-    }
-    written = await write_closing(
-        file.run.services.llm,
-        for_caller,
-        for_bank,
-        language_of(message),
-        set(message.customer["accounts"]),
-        private_names,
-        Subject(file.run.session_id, file.case.id),
+def _for_caller(file: CaseFile, outcome: Outcome, amounts: dict[str, str]) -> str:
+    """Fixed texts that people checked, so nothing about another person can slip into a reply."""
+    earlier = _earlier_payments(file) if outcome == Outcome.REJECTED else 0
+    name = "REJECTED_PAID_BEFORE" if earlier else outcome.name
+    return ready_text(name, language_of(file.main_message), count=str(earlier), **amounts)
+
+
+def _earlier_payments(file: CaseFile) -> int:
+    """How often the caller paid the same account before. Their own history is theirs to hear."""
+    return max(
+        (
+            len(condition["evidence"])
+            for verdict in file.case.facts.get("verdicts", {}).values()
+            for condition in verdict["conditions"]
+            if condition["holds"] is False and "already dealt with" in condition["reason"]
+        ),
+        default=0,
     )
-    amounts = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
-    ready = ready_text(_TEMPLATE[outcome], language_of(message), **amounts)
-    return {
-        "caller": (written and written.message_to_caller) or ready,
-        "bank": written.report_to_bank if written else " ".join(for_bank),
-    }
-
-
-def _facts_for_caller(
-    file: CaseFile, outcome: Outcome, stolen: int, frozen: int, amount: int, trace: Trace | None
-) -> list[str]:
-    facts = {
-        Outcome.RECOVERED: [
-            f"The caller's {taka(stolen)} was followed, and {taka(frozen)}, which is all of it, is now frozen.",
-            "The bank will contact the caller about returning it. That decision is not made yet.",
-        ],
-        Outcome.PARTIAL: [
-            f"{taka(stolen)} was taken. {taka(frozen)} of it is now frozen. The rest was gone before a freeze worked.",
-            "The bank will contact the caller about the frozen part. That decision is not made yet.",
-        ],
-        Outcome.LOST: [f"The caller's {taka(stolen)} was followed, but it was gone before a freeze could work."],
-        Outcome.SPENT: [
-            f"The caller's {taka(stolen)} was paid to a working business. The rules don't allow freezing an honest "
-            "business's income, even if the money was stolen first.",
-            "The caller can ask the bank's complaint desk for help.",
-        ],
-        Outcome.REJECTED: ["The bank's records don't show a theft, so nobody's money was frozen."],
-        Outcome.NOT_FOUND: [
-            "We looked through the caller's accounts and did not find the payment they describe.",
-            "They can write again with the amount, the time or the transaction id.",
-        ],
-        Outcome.PRIVATE: [
-            "We can't share anything about another person's account, whoever is asking.",
-            "The owner can write from their own login and can change their PIN right away.",
-        ],
-        Outcome.NO_FREEZE: ["No money is frozen in the caller's accounts."],
-        Outcome.RELEASED: [f"{taka(amount)} was frozen. We checked where it came from and released it. We are sorry."],
-        Outcome.RELEASE_REFUSED: [f"The {taka(amount)} stays frozen for now."],
-    }[outcome]
-    claimed = (file.main_message.reading or {}).get("amount_total")
-    if claimed:
-        facts.insert(0, f"The caller wrote about {taka(claimed)}.")
-    if outcome == Outcome.REJECTED:
-        facts += _caller_safe_reasons(file)
-    if outcome in (Outcome.RECOVERED, Outcome.PARTIAL, Outcome.LOST, Outcome.SPENT):
-        facts.append(_SAFETY_ADVICE)
-    return facts
-
-
-def _caller_safe_reasons(file: CaseFile) -> list[str]:
-    """The caller may hear about their own account's history, but nothing about the receiver."""
-    reasons = []
-    for verdict in file.case.facts.get("verdicts", {}).values():
-        for condition in verdict["conditions"]:
-            if condition["holds"] is False and "already dealt with" in condition["reason"]:
-                count = len(condition["evidence"])
-                reasons.append(
-                    f"The caller's own account shows at least {count} earlier payment(s) to the same account."
-                )
-    reasons.append("If this is about goods or a service, the seller or the bank's complaint desk can help.")
-    return reasons
 
 
 def _facts_for_bank(
     file: CaseFile, outcome: Outcome, checks: Mapping[str, AccountCheck], trace: Trace | None
 ) -> list[str]:
     facts = [f"Outcome: {outcome.replace('_', ' ')}."]
-    facts += [f"The caller's claim: {(m.reading or {}).get('summary', 'not read')}" for m in file.messages]
+    for message in file.messages:
+        who = "Someone else, for the owner, reports" if _writes_for_someone_else(message) else "The owner claims"
+        facts.append(f"{who}: {(message.reading or {}).get('summary', 'not read')}")
     for ref, verdict in file.case.facts.get("verdicts", {}).items():
         facts.append(f"{ref} was judged as: {verdict['verdict'].replace('_', ' ')}.")
         facts += [condition["reason"] for condition in verdict["conditions"]]

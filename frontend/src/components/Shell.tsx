@@ -4,8 +4,21 @@ import { useSession, type Viewer } from "../session";
 import { Logo } from "./Welcome";
 
 const PAGES: Record<Viewer["role"], [path: string, label: string][]> = {
-  admin: [],
-  officer: [["/notices", "Notices"]],
+  admin: [
+    ["/overview", "Overview"],
+    ["/cases", "Cases"],
+    ["/messages", "Messages"],
+    ["/freezes", "Freezes"],
+    ["/banks", "Banks"],
+  ],
+  officer: [
+    ["/cases", "Cases"],
+    ["/messages", "Messages"],
+    ["/freezes", "Freezes"],
+    ["/notices", "Notices"],
+    ["/documents", "Documents"],
+    ["/corrections", "Corrections"],
+  ],
 };
 
 export function Shell({ viewer, children }: { viewer: Viewer; children: ReactNode }) {

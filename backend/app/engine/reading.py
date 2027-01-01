@@ -45,7 +45,8 @@ class Reading(BaseModel):
     topic: Topic = Field(
         description="THEFT: money was stolen or obtained by a trick, also when reported for someone else, and also "
         "when a buyer or seller quarrel is presented as theft. RELEASE: the writer wants frozen or held money back. "
-        "OTHER_PERSONS_ACCOUNT: wants details of, or action on, an account that isn't the writer's. "
+        "OTHER_PERSONS_ACCOUNT: wants the balance, payments or any other detail of an account that isn't the "
+        "writer's, or action on it, also when it belongs to their wife, husband, parent or child. "
         "QUESTION: wants information about a service, rule, charge, card, limit or their own account. "
         "NOTHING_TO_DO: greeting, thanks, advertising, chain message or nonsense."
     )

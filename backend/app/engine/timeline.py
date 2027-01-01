@@ -22,6 +22,7 @@ class StepKind(StrEnum):
     RESULT = "result"
     RULE_CHANGE = "rule_change"
     LINK = "link"
+    LESSON = "lesson"
     REPLY = "reply"
     PROBLEM = "problem"
     CLOSED = "closed"

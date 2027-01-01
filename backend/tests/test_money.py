@@ -1,0 +1,127 @@
+"""What we ask each bank for. The rules come from the real documents, the people are invented."""
+
+from datetime import timedelta
+
+import pytest
+
+from app.engine.money import Proof, plan_account
+from app.engine.tables import Action, ActionStatus, Freeze
+from app.engine.trace import follow
+from app.rules.book import base_rules
+from app.rules.model import Evidence
+from tests.people import START, VICTIM, account, minute, paid
+
+STORY = Proof(statement=("ST-1",))
+
+
+def plan(holder, amount, *, proof=STORY, actions=(), freezes=(), at=5.0, balance=900_000):
+    theft = paid("TX-1", VICTIM, holder, amount, 0)
+    holding = follow([theft], {holder: []}).holdings[holder]
+    record = account(holder, balance=balance)
+    rules = base_rules().for_bank(record.bank, START.date())
+    return plan_account(holding, record, rules, proof, list(actions), list(freezes), minute(at))
+
+
+def sent(request, result=None, purpose="freeze #1", at=5.0):
+    status = ActionStatus.DONE if result else ActionStatus.STARTED
+    return Action(
+        type=request["type"], request=request, result=result, purpose=purpose, status=status, finished_at=minute(at)
+    )
+
+
+def frozen(holder, amount, basis, kind="PERMANENT", status="ACTIVE", at=10.0):
+    return Freeze(
+        freeze_id="FZ-1", account_id=holder, bank=account(holder).bank, amount=amount, basis=basis, kind=kind,
+        status=status, placed_at=minute(at), ends_at=minute(at + 30) if kind == "TEMPORARY" else None,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("holder", "amount", "proof", "basis", "evidence"),
+    [
+        ("BC-0009", 60_000, Proof(), "BC-M04", ["TX-1"]),
+        ("DW-0009", 40_000, Proof(), "DW-C11", ["TX-1"]),
+        ("NB-0009", 25_000, Proof(), "NB-M03", ["TX-1"]),
+        ("NB-0009", 25_001, STORY, "NB-C14", ["TX-1", "ST-1"]),
+        ("SK-0009", 10_000, STORY, "SK-M01", ["TX-1", "ST-1"]),
+    ],
+)
+def test_each_bank_gets_its_own_document_and_proof(holder, amount, proof, basis, evidence):
+    request = plan(holder, amount, proof=proof).actions[0].request
+    assert (request["basis"], request["evidence"], request["amount"]) == (basis, evidence, amount)
+
+
+def test_large_sums_at_byte_city_bank_need_an_approval_first():
+    first = plan("BC-0009", 150_000).actions[0].request
+    assert first["type"] == "ESCALATE"
+    approved = sent(first, {"status": "APPROVED", "evidence_id": "AP-1"}, "escalate")
+    request = plan("BC-0009", 150_000, actions=[approved]).actions[0].request
+    assert (request["type"], "AP-1" in request["evidence"]) == ("REQUEST_FREEZE", True)
+    refused = sent(first, {"status": "REFUSED", "reason": "x"}, "escalate")
+    after_refusal = plan("BC-0009", 150_000, actions=[refused])
+    assert (after_refusal.actions, len(after_refusal.blocked)) == ([], 1)
+
+
+def test_a_limit_per_request_splits_the_amount():
+    first = plan("DW-0009", 80_000).actions[0].request
+    assert first["amount"] == 50_000
+    second = plan("DW-0009", 80_000, actions=[sent(first)]).actions[0].request
+    assert second["amount"] == 30_000
+
+
+def test_old_harbour_wants_the_night_channel_only_at_night():
+    assert "channel" not in plan("OH-0009", 9_000, at=10).actions[0].request
+    late = plan("OH-0009", 9_000, at=95).actions[0].request
+    assert (late["channel"], late["basis"]) == ("NIGHT", "OH-M05")
+
+
+def test_missing_proof_is_reported_instead_of_sending_a_request_that_must_fail():
+    result = plan("NB-0009", 60_000, proof=Proof())
+    assert (result.actions, Evidence.STATEMENT in result.missing) == ([], True)
+
+
+def test_we_never_ask_for_more_than_is_still_there():
+    assert plan("DW-0009", 40_000, balance=12_000).actions[0].request["amount"] == 12_000
+    assert plan("DW-0009", 40_000, balance=300).actions == []
+
+
+def test_a_refused_request_is_not_sent_again_unchanged():
+    request = plan("SK-0009", 10_000).actions[0].request
+    refused = sent(request, {"status": "REJECTED", "reason": "EVIDENCE_MISSING"})
+    result = plan("SK-0009", 10_000, actions=[refused])
+    assert (result.actions, len(result.blocked)) == ([], 1)
+
+
+def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes():
+    freeze = frozen("NB-0009", 60_000, "NB-C14", "TEMPORARY")
+    assert plan("NB-0009", 60_000, freezes=[freeze], at=15).actions == []
+    renewal = plan("NB-0009", 60_000, freezes=[freeze], at=21).actions[0]
+    assert (renewal.request["type"], renewal.purpose.startswith("renew")) == ("REQUEST_FREEZE", True)
+    with_report = Proof(statement=("ST-1",), police_report=("F-1",))
+    confirm = plan("NB-0009", 60_000, freezes=[freeze], proof=with_report, at=15).actions[0].request
+    assert (confirm["type"], confirm["evidence"]) == ("CONFIRM_FREEZE", ["TX-1", "F-1"])
+
+
+def test_a_freeze_under_review_is_confirmed_under_the_new_document():
+    freeze = frozen("DW-0009", 30_000, "DW-C11", status="UNDER_REVIEW")
+    theft = paid("TX-1", VICTIM, "DW-0009", 30_000, 0)
+    old = base_rules().for_bank("DOEL", START.date()).documents
+    replaced = next(doc for doc in old if doc.id == "DW-C11")
+    changed = base_rules().with_change("DW-C11", replaced.model_copy(update={"id": "DW-X1", "replaces": "DW-C11"}))
+    holding = follow([theft], {"DW-0009": []}).holdings["DW-0009"]
+    rules = changed.for_bank("DOEL", START.date())
+    result = plan_account(holding, account("DW-0009"), rules, STORY, [], [freeze], minute(20))
+    assert (result.actions[0].request["type"], result.actions[0].request["basis"]) == ("CONFIRM_FREEZE", "DW-X1")
+
+
+def test_renewals_do_not_use_up_the_limit_on_requests():
+    request = {"type": "REQUEST_FREEZE", "account_id": "NB-0009", "amount": 60_000, "basis": "NB-C14", "evidence": []}
+    accepted = {"status": "ACCEPTED", "freeze_id": "FZ-1", "kind": "TEMPORARY"}
+    renewals = [sent(request, accepted, f"renew {i}", at=10 + i) for i in range(8)]
+    lapsed = frozen("NB-0009", 60_000, "NB-C14", "TEMPORARY", "LAPSED")
+    assert plan("NB-0009", 60_000, actions=renewals, freezes=[lapsed], at=50).actions
+
+
+def test_times_are_city_times():
+    assert minute(95) - START == timedelta(minutes=95)
+    assert f"{minute(95):%H:%M}" == "23:35"

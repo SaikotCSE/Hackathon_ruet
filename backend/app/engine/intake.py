@@ -42,7 +42,7 @@ class Intake:
         if message.replied_at is not None:
             return None
         reading = await self._read(message)
-        kind = _KIND_OF_TOPIC.get(reading.topic)
+        kind = _kind_of(message, reading)
         if kind is None:
             await self._answer(message, reading)
             return None
@@ -185,6 +185,15 @@ class Intake:
                 unsure=unsure,
                 private=True,
             )
+
+
+def _kind_of(message: Message, reading: Reading) -> CaseKind | None:
+    """What sort of case this is, or None for an ordinary question."""
+    others = set(reading.account_ids) - set(message.customer["accounts"])
+    if reading.topic == Topic.QUESTION and reading.for_someone_else and others:
+        # Whose account it is comes from the login, so a question about another person's is never just answered.
+        return CaseKind.ACCESS
+    return _KIND_OF_TOPIC.get(reading.topic)
 
 
 def _same_matter(message: Message, reading: Reading, case: Case, other: Message) -> bool:

@@ -68,10 +68,6 @@ class Records:
             self._accounts[account_id] = (float("-inf"), self._accounts[account_id][1])
         self._payments.pop(account_id, None)
 
-    def known_accounts(self) -> list[AccountRecord]:
-        """Every account looked up in this run, to check that a reply names none of their owners."""
-        return [record for _, record in self._accounts.values()]
-
     async def transfer(self, ref: str) -> Payment | None:
         if ref not in self._transfers:
             try:
