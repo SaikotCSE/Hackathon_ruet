@@ -44,6 +44,8 @@ class MoneyPlan:
     missing: set[Evidence] = field(default_factory=set)
     # Plain sentences for the case page about money we can't ask for.
     blocked: list[str] = field(default_factory=list)
+    # When a temporary freeze must be renewed. The case has to look again at that moment, not a little later.
+    renew_at: datetime | None = None
 
 
 def plan_account(
@@ -263,8 +265,12 @@ def _look_after(
         )
         return
     plan.missing |= missing
-    if rule.renewable and proof.statement and now >= _time_to_renew(freeze, rule, actions):
-        plan.actions.append(_renewal(freeze, rules, evidence_by_kind, now))
+    if rule.renewable and proof.statement:
+        renew_at = _time_to_renew(freeze, rule, actions)
+        if now >= renew_at:
+            plan.actions.append(_renewal(freeze, rules, evidence_by_kind, now))
+        else:
+            plan.renew_at = renew_at
 
 
 def _time_to_renew(freeze: Freeze, rule: FreezeRule, actions: list[Action]) -> datetime:

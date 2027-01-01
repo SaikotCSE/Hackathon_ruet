@@ -7,12 +7,14 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 
 from app.city.client import DidNotHappen, OutcomeUnknown
 from app.city.tables import RunSession
 from app.config import get_settings
 from app.db import Database
 from app.engine import actions, worker
+from app.engine.actions import ActionSender
 from app.engine.assess import Opinion
 from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
 from app.engine.run import Services
@@ -43,6 +45,8 @@ def reading(story: Story) -> Reading:
         account_ids=[],
         for_someone_else=False,
         other_person=None,
+        wants_account_details=False,
+        cannot_use_own_money=False,
         questions=[],
         tries_to_instruct_system=False,
     )
@@ -167,6 +171,30 @@ def test_a_silent_bank_gets_the_freeze_request_until_it_works_and_never_twice(qu
         assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
         titles = [step.title for step in await rows(db, city, Step)]
         assert "DOEL is not answering" in titles
+
+    play(scenario)
+
+
+def test_a_request_that_we_could_not_write_down_is_found_again_and_not_repeated(quick, monkeypatch):
+    save, lost = ActionSender._save, []
+
+    async def save_all_but_one(self, action, **values):
+        if action.type == "REQUEST_FREEZE" and not lost:
+            lost.append(action.id)
+            raise OperationalError("update actions", {}, Exception("the database went away"))
+        await save(self, action, **values)
+
+    monkeypatch.setattr(ActionSender, "_save", save_all_but_one)
+
+    async def scenario(db, city):
+        engine = start(db, city, TRICKED)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await city.until_the_end()
+        await engine.stop()
+        assert lost
+        assert len(city.sent("REQUEST_FREEZE")) == 1
+        assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
 
     play(scenario)
 

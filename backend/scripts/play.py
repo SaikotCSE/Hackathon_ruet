@@ -2,6 +2,7 @@
 
 python scripts/play.py D1 D2 --speed 3             two runs at a time, one line per finding
 python scripts/play.py test-1 --speed 9 --timeline  with every step of every case
+python scripts/play.py R-7                         reports on a run that was played before
 """
 
 import argparse
@@ -93,6 +94,8 @@ async def main() -> None:
     async with httpx.AsyncClient(base_url=settings.city_url, headers=headers, timeout=15) as city:
 
         async def one(problem: str) -> None:
+            if problem.startswith("R-"):
+                return await report("", problem, db, options.timeline)
             async with two_at_a_time:
                 await play(problem, options.speed, options.url, city, db, options.timeline)
 
@@ -100,4 +103,5 @@ async def main() -> None:
     await db.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

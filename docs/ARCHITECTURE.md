@@ -43,7 +43,7 @@ flowchart LR
     worker --> loops
     loops <--> db
     loops -- "look-ups, actions, replies" --> city
-    loops -- "read, compare, word" --> gemini
+    loops -- "read, compare, answer" --> gemini
     web --> portal_api --> db
     cron -- "every 10 minutes" --> api
 ```
@@ -150,9 +150,9 @@ If no model answers, we keep the old conditions under the new document's name an
 
 ## 5. The main design decisions
 
-### The model reads and words. Code decides and acts.
+### The model reads. Code decides and acts.
 
-Gemini turns a message or a scanned PDF into a form, compares a story with facts, and words the bank's report. It has no
+Gemini turns a message or a scanned PDF into a form, and compares a story with facts when the signs disagree. It has no
 tools and never chooses an action. Whatever a customer writes, the worst it can do is fill in a false claim, and claims
 are checked against the banks' records. Ids that don't appear in the customer's own text are thrown away.
 
@@ -210,11 +210,19 @@ never pulled in. Two branches that meet again are added up, and frozen money can
 *Rejected:* following only the largest payment, which loses split money. Marking everything downstream as stolen, which
 freezes honest people.
 
-### Customers get fixed texts. Officers get written reports.
+### Customers get fixed texts. Banks get reports made of facts.
 
-Each reply to a caller comes from a list that people checked in Bangla, Banglish and English. Only amounts are filled
-in. So a reply can't reveal another person's name or follow an instruction hidden in a message. The model words only the
-report that bank officers read, and only from facts we give it.
+Each reply to a caller about a case comes from a list that people checked in Bangla, Banglish and English. Only amounts
+are filled in. So a reply can't reveal another person's name or follow an instruction hidden in a message.
+
+The report that closes a case has one line each for the claim, the decision, the trail, the freezes, what we weren't
+sure of and the next step. Code builds it from the same records that the timeline shows.
+
+*Rejected:* a report worded by the model, which is how we started. In one practice case it mixed up whose account was
+whose, and a bank that finds one wrong report stops trusting the rest. It was also a quarter of our model cost.
+
+Only answers to ordinary questions are written by the model. It gets the bank's documents and notices with their dates,
+must name the source it used, and has to say when they don't answer the question.
 
 ### One small process.
 
@@ -228,13 +236,14 @@ doesn't include.
 
 | What fails | What happens | How we checked it |
 |---|---|---|
-| Our service restarts in the middle of a run | Open cases and unfinished actions are read from the database, missed events are fetched from the city | Automatic test that loses an event on purpose |
-| An event arrives twice | The unique index keeps one. The second only counts up | Automatic test, every event sent twice at once |
-| A bank is unavailable | The request did not happen, so it is sent again with growing pauses. The case is marked urgent | Automatic test, and a practice case |
-| A bank doesn't answer | Nobody knows, so we look at its list of requests before repeating | Automatic test, and a practice case |
+| Our process dies in the middle of a run | Open cases and unfinished actions are read from the database, missed events are fetched from the city | `kill -9` during two runs at once: back to work 0.1 s after the start, ten missed events fetched, same outcomes as without the kill |
+| The database goes away | `/events` answers 503, so the city sends the event again. `/healthz` stays up, so Render doesn't restart us for nothing. Cases wait and go on | Crashed the database for 12 s during two runs: nothing lost, same outcomes |
+| We stop between sending a request and writing that down | We look at the city's list before sending it again, because a second freeze would lock an innocent share | Automatic test |
+| An event arrives twice | The unique index keeps one. The second only counts up | Automatic test with every event sent twice, and the Test Runner's "Send again" |
+| A bank is unavailable | The request did not happen, so it is sent again with growing pauses. The case is marked urgent | Automatic test, and practice problems |
+| A bank doesn't answer | Nobody knows, so we look at its list of requests before repeating | Automatic test, and practice problems |
 | The best Gemini model is slow or overloaded | The next model starts after 4 seconds beside it, and the first valid answer wins | Seen all day on the free plan |
 | No model answers at all | Keywords decide what the message is, questions get "ask your branch", and cases are marked unsure | Automatic test |
-| The database is away | `/events` answers 503 so that nothing is lost. `/healthz` stays up, so Render doesn't restart us for it | By design |
 | One event or case always fails | After four tries we go on without it, tell the customer to call the bank, and list it on the admin page | Automatic test |
 | A caller never answers | The case decides with what it has shortly before the run ends, and says what is missing | Practice cases |
 

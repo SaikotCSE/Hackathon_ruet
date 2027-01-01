@@ -8,6 +8,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime
+from itertools import chain, repeat
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -80,7 +81,7 @@ class ActionSender:
                 select(Action.id).where(Action.session_id == self._run.session_id, Action.status.in_(unfinished))
             )
             for action_id in ids:
-                self._deliver_in_background(action_id)
+                self._deliver_in_background(action_id, interrupted=True)
 
     async def finish(self, city_action_id: str, result: dict, at: datetime) -> None:
         """Store a result. The same result can come from an event and from a lookup."""
@@ -103,22 +104,34 @@ class ActionSender:
             task.cancel()
         await asyncio.gather(*self._tasks.values(), return_exceptions=True)
 
-    def _deliver_in_background(self, action_id: int) -> None:
-        task = asyncio.create_task(self._deliver(action_id))
+    def _deliver_in_background(self, action_id: int, *, interrupted: bool = False) -> None:
+        task = asyncio.create_task(self._deliver_until_done(action_id, interrupted))
         self._tasks[action_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(action_id, None))
 
-    async def _deliver(self, action_id: int) -> None:
+    async def _deliver_until_done(self, action_id: int, interrupted: bool) -> None:
+        """Nobody else looks after this action, so a database that goes away must not end its delivery."""
+        for pause in chain(_RETRY_AFTER, repeat(_RETRY_AFTER[-1])):
+            if self._run.clock.now() >= self._run.ends_at:
+                return
+            try:
+                return await self._deliver(action_id, interrupted)
+            except Exception:
+                log.exception("action %d could not be delivered, trying again", action_id)
+            interrupted = True
+            await asyncio.sleep(pause)
+
+    async def _deliver(self, action_id: int, interrupted: bool) -> None:
         async with self._db.transaction() as session:
             action = await session.get_one(Action, action_id)
             case = await session.get_one(Case, action.case_id)
-        try:
-            if action.status != ActionStatus.STARTED:
-                await self._send_until_known(action, case)
-            if action.status == ActionStatus.STARTED:
-                await self._fetch_result_if_no_event_came(action)
-        except Exception:
-            log.exception("action %d could not be delivered", action_id)
+        if interrupted and action.status == ActionStatus.PLANNED:
+            # We may have stopped between sending it and writing that down, so look before sending it again.
+            action.status = ActionStatus.UNCERTAIN
+        if action.status in (ActionStatus.PLANNED, ActionStatus.UNCERTAIN):
+            await self._send_until_known(action, case)
+        if action.status == ActionStatus.STARTED:
+            await self._fetch_result_if_no_event_came(action)
 
     async def _send_until_known(self, action: Action, case: Case) -> None:
         key = f"{self._run.session_id}-{case.id}-{action.id}"

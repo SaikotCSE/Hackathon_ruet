@@ -355,7 +355,7 @@ class TheftCase:
             return run.now + timedelta(minutes=1)
         refused = next((r for r in assessments.values() if r.verdict == Verdict.NOT_THEFT), None)
         outcome = Outcome.REJECTED if refused or Verdict.OPEN in verdicts else Outcome.SPENT
-        await close_case(self.file, outcome, stolen=sum(p.amount for p in found.payments), checks=self.checks)
+        await close_case(self.file, outcome, stolen=sum(p.amount for p in found.payments))
         return None
 
     # Follow the money
@@ -615,11 +615,12 @@ class TheftCase:
             outcome = Outcome.LOST if not frozen else Outcome.RECOVERED
             if frozen and frozen < trace.stolen:
                 outcome = Outcome.PARTIAL
-            await close_case(file, outcome, stolen=trace.stolen, frozen=frozen, checks=self.checks, trace=trace)
+            await close_case(file, outcome, stolen=trace.stolen, frozen=frozen, trace=trace)
             return None
         next_look = run.now + (_LOOK_AGAIN if self._loose_money(trace) >= SMALL_PAYMENT or busy else 2 * _LOOK_AGAIN)
         if run.now < run.closing_time:
-            return min(next_look, run.closing_time)
+            renewals = [plan.renew_at for plan in plans.values() if plan.renew_at]
+            return min(next_look, run.closing_time, *renewals)
         return run.now + timedelta(minutes=1)
 
 

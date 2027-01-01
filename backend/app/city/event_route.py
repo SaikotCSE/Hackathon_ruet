@@ -15,10 +15,13 @@ async def receive_event(request: Request) -> dict[str, str]:
     expected = f"Bearer {request.app.state.settings.city_key}"
     if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong or missing key.")
-    event = await request.json()
-    if event.get("kind") == "CONNECTION_CHECK":
+    try:
+        event = await request.json()
+    except ValueError:
+        event = None
+    if isinstance(event, dict) and event.get("kind") == "CONNECTION_CHECK":
         return {"status": "connected"}
-    if not {"run_id", "n", "kind", "at"} <= event.keys():
+    if not isinstance(event, dict) or not {"run_id", "n", "kind", "at"} <= event.keys():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a Byte City event.")
     try:
         is_new = await request.app.state.inbox.store(event)

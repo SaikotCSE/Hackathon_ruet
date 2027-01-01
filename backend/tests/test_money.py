@@ -94,7 +94,8 @@ def test_a_refused_request_is_not_sent_again_unchanged():
 
 def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes():
     freeze = frozen("NB-0009", 60_000, "NB-C14", "TEMPORARY")
-    assert plan("NB-0009", 60_000, freezes=[freeze], at=15).actions == []
+    early = plan("NB-0009", 60_000, freezes=[freeze], at=15)
+    assert (early.actions, early.renew_at) == ([], freeze.placed_at + timedelta(minutes=10))
     renewal = plan("NB-0009", 60_000, freezes=[freeze], at=21).actions[0]
     assert (renewal.request["type"], renewal.purpose.startswith("renew")) == ("REQUEST_FREEZE", True)
     with_report = Proof(statement=("ST-1",), police_report=("F-1",))

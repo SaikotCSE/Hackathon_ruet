@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from app.city.client import CityError
 from app.engine.closing import language_of
 from app.engine.questions import answer_question
-from app.engine.reading import Reading, Topic, read_message, read_without_model
+from app.engine.reading import Reading, Story, Topic, read_message, read_without_model
 from app.engine.run import Run
 from app.engine.tables import Case, CaseKind, LlmCall, Message
 from app.engine.templates import ready_text
@@ -43,6 +43,8 @@ class Intake:
             return None
         reading = await self._read(message)
         kind = _kind_of(message, reading)
+        if kind is None and reading.cannot_use_own_money and await self._has_frozen_money(message):
+            kind = CaseKind.RELEASE
         if kind is None:
             await self._answer(message, reading)
             return None
@@ -51,6 +53,10 @@ class Intake:
             if case is None:
                 return await self._open_case(message, reading, kind)
             return await self._join(message, reading, case)
+
+    async def _has_frozen_money(self, message: Message) -> bool:
+        accounts = [await self._run.records.account(account_id) for account_id in message.customer["accounts"]]
+        return any(account and account.frozen for account in accounts)
 
     async def send_to_branch(self, message_row_id: int) -> None:
         """The last resort when a message keeps failing: people still get an answer, and the bank is told."""
@@ -198,10 +204,21 @@ class Intake:
 
 
 def _kind_of(message: Message, reading: Reading) -> CaseKind | None:
-    """What sort of case this is, or None for an ordinary question."""
+    """What sort of case this is, or None for an ordinary question.
+
+    Models name the topic of the same words differently from one call to the next. Their answers to plain yes-or-no
+    questions are steadier, so those decide where the topic is in doubt.
+    """
+    names_a_payment = bool(message.transfer_ref or reading.transfer_ids or reading.amount_total)
+    lost_it = names_a_payment and reading.story in (Story.UNAUTHORISED, Story.TRICKED)
+    if lost_it and reading.topic in (Topic.QUESTION, Topic.NOTHING_TO_DO):
+        return CaseKind.THEFT
+    # Whose account it is comes from the login, so a question about another person's is never just answered. A worry
+    # without any payment, together with a wish to see the account, is such a question too.
     others = set(reading.account_ids) - set(message.customer["accounts"])
-    if reading.topic == Topic.QUESTION and reading.for_someone_else and others:
-        # Whose account it is comes from the login, so a question about another person's is never just answered.
+    about_others = reading.for_someone_else and (others or reading.wants_account_details)
+    only_a_worry = reading.topic == Topic.THEFT and reading.wants_account_details and not names_a_payment
+    if about_others and (reading.topic == Topic.QUESTION or only_a_worry):
         return CaseKind.ACCESS
     return _KIND_OF_TOPIC.get(reading.topic)
 

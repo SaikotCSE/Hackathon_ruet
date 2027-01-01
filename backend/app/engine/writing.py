@@ -1,4 +1,4 @@
-"""Second opinions and reports: the two places where a model weighs or words something for an officer."""
+"""Second opinions: where a model weighs facts against claims. Code decides what its answer may change."""
 
 import re
 from enum import StrEnum
@@ -34,10 +34,6 @@ class StoryCheck(BaseModel):
     because: str = Field(description="One or two plain English sentences naming the facts that decided it.")
 
 
-class Report(BaseModel):
-    report: str
-
-
 _JUDGE = """You are a careful fraud officer. Decide whether a reported payment was theft.
 
 - FACTS were checked in the banks' records and are true.
@@ -56,15 +52,6 @@ _COMPARE = """You are a careful bank officer. Compare what someone says about an
 - CANNOT_TELL: the facts neither support nor contradict it.
 - Owning the account, being in need or being in a hurry proves nothing."""
 
-_REPORT = """You write the report that ends a case at a bank's fraud desk. Its reader is a fraud officer in a hurry.
-
-- Plain English, one paragraph of at most 110 words.
-- Say what was reported, what the records showed, what was done under which document, and how it ended.
-- If a fact starts with "Not sure", end with it. Otherwise don't mention doubts.
-- Name accounts, payments and documents by their ids, and write times as 23:05.
-- Say whose account it is only when a fact says so.
-- Use only the facts given. They are true. Don't add, guess or praise."""
-
 
 async def second_opinion(
     llm: Llm, facts: list[str], claims: list[str], lessons: list[str], subject: Subject
@@ -80,13 +67,6 @@ async def compare_story(
     content = f"FACTS\n{_bullets(facts)}\n\nCLAIMS\n{_bullets(claims)}" + _corrections(lessons)
     prompt = Prompt(instructions=_COMPARE, content=content)
     return await llm.ask("compare story", prompt, StoryCheck, CAREFUL, subject, is_decision=True)
-
-
-async def write_report(llm: Llm, facts: list[str], subject: Subject) -> str | None:
-    """None when no model answered: the facts themselves are then the report."""
-    prompt = Prompt(instructions=_REPORT, content=f"FACTS\n{_bullets(facts)}")
-    written = await llm.ask("write report", prompt, Report, CAREFUL, subject)
-    return written.report if written else None
 
 
 def says_too_much(text: str, allowed_facts: list[str], own_accounts: set[str], private_names: set[str]) -> bool:

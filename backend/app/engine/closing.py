@@ -1,6 +1,5 @@
 """Ends a case: an honest outcome, a message to each caller and a report to the bank."""
 
-from collections.abc import Mapping
 from enum import StrEnum
 
 from sqlalchemy import update
@@ -8,13 +7,11 @@ from sqlalchemy import update
 from app.city.client import CityError
 from app.engine.casefile import CaseFile
 from app.engine.reading import Language
-from app.engine.signs import AccountCheck
+from app.engine.report import write_report
 from app.engine.tables import CaseKind, Message
 from app.engine.templates import ready_text
 from app.engine.timeline import StepKind, add_step, taka
-from app.engine.trace import SMALL_PAYMENT, Trace
-from app.engine.writing import write_report
-from app.llm.recorder import Subject
+from app.engine.trace import Trace
 
 
 class Outcome(StrEnum):
@@ -53,20 +50,18 @@ async def close_case(
     stolen: int = 0,
     frozen: int = 0,
     amount: int = 0,
-    checks: Mapping[str, AccountCheck] | None = None,
     trace: Trace | None = None,
     reasons_for_bank: list[str] | None = None,
     evidence: list[str] | None = None,
 ) -> None:
-    """Texts are saved before the case is closed, so a retry sends the same words and costs nothing."""
+    """Texts are saved before the case is closed, so a retry sends the same words."""
     run, case = file.run, file.case
     first = file.messages[0]
     texts = case.facts.get("closing")
     if texts is None:
-        facts = [*_facts_for_bank(file, outcome, checks or {}, trace), *(reasons_for_bank or [])]
-        report = await write_report(run.services.llm, facts, Subject(run.session_id, case.id))
         amounts = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
-        texts = {"caller": _for_caller(file, outcome, amounts), "bank": report or " ".join(facts)}
+        report = write_report(file, outcome, trace, reasons_for_bank or [])
+        texts = {"caller": _for_caller(file, outcome, amounts), "bank": report}
         await file.remember(closing=texts)
     about_relative = _writes_for_someone_else(first) and outcome != Outcome.PRIVATE
     message = ready_text("RELATIVE", language_of(first)) if about_relative else texts["caller"]
@@ -175,40 +170,6 @@ def _earlier_payments(file: CaseFile) -> int:
         ),
         default=0,
     )
-
-
-def _facts_for_bank(
-    file: CaseFile, outcome: Outcome, checks: Mapping[str, AccountCheck], trace: Trace | None
-) -> list[str]:
-    facts = [f"Outcome: {outcome.replace('_', ' ')}."]
-    for message in file.messages:
-        who = "Someone else, for the owner, reports" if _writes_for_someone_else(message) else "The owner claims"
-        facts.append(f"{who}: {(message.reading or {}).get('summary', 'not read')}")
-    for ref, verdict in file.case.facts.get("verdicts", {}).items():
-        facts.append(f"{ref} was judged as: {verdict['verdict'].replace('_', ' ')}.")
-        facts += [condition["reason"] for condition in verdict["conditions"]]
-    if trace:
-        for hop in trace.hops:
-            facts.append(
-                f"{hop.payment.at:%H:%M}: {taka(hop.stolen)} moved from {hop.payment.source} to "
-                f"{hop.payment.target or 'an account we cannot see'} ({hop.payment.ref})."
-            )
-        facts += [
-            f"{taka(holding.remaining)} is still in {account_id}."
-            for account_id, holding in trace.holdings.items()
-            if holding.remaining >= SMALL_PAYMENT
-        ]
-    for freeze in file.freezes:
-        facts.append(
-            f"Freeze {freeze.freeze_id}: {taka(freeze.amount)} in {freeze.account_id} under {freeze.basis}, "
-            f"{freeze.kind.lower()}, now {freeze.status.lower().replace('_', ' ')}."
-        )
-    for action in file.actions:
-        if (action.result or {}).get("status") == "REJECTED":
-            facts.append(f"{action.bank} refused a {action.type.lower()} ({action.result.get('reason')}).")
-    if file.case.unsure:
-        facts.append(f"Not sure: {file.case.unsure}")
-    return facts
 
 
 def _evidence(file: CaseFile) -> list[str]:
