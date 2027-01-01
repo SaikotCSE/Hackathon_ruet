@@ -1,5 +1,6 @@
 """Settings, read once from the environment (or `.env` at the repo root)."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -38,6 +39,12 @@ class Settings(BaseSettings):
     # Set by Render. Shown in the admin panel, so anyone can check which commit is running.
     render_git_commit: str = "local"
 
+    @field_validator("city_url", "city_key")
+    @classmethod
+    def first_word(cls, value: str) -> str:
+        """The next line of a file is easily pasted along, and then no request would work."""
+        return next(iter(value.split()), "")
+
     @field_validator("city_url")
     @classmethod
     def without_last_slash(cls, url: str) -> str:
@@ -55,7 +62,9 @@ class Settings(BaseSettings):
 
     @property
     def gemini_keys(self) -> list[str]:
-        return _split(self.gemini_api_keys)
+        """The first word of each part, without the quotes, comment or next line that came along with it."""
+        words = (re.search(r"[\w.-]+", part, re.ASCII) for part in self.gemini_api_keys.split(","))
+        return [word[0] for word in words if word]
 
     @property
     def gemini_models(self) -> list[str]:
