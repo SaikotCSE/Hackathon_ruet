@@ -110,7 +110,7 @@ async def close_case(
             unsure=case.unsure,
         )
     for other in file.messages[1:]:
-        await send_reply(file, other, _for_another_caller(other, outcome, texts["caller"]))
+        await send_reply(file, other, _for_later_message(first, other, outcome, texts["caller"]))
 
 
 async def close_unfinished(file: CaseFile) -> None:
@@ -162,10 +162,11 @@ def _writes_for_someone_else(message: Message) -> bool:
     return bool((message.reading or {}).get("for_someone_else"))
 
 
-def _for_another_caller(message: Message, outcome: Outcome, text: str) -> str:
-    """Several people can write about one case. Details are only for the one who passed the check."""
+def _for_later_message(first: Message, message: Message, outcome: Outcome, text: str) -> str:
+    """Several people can write about one case. Details are only for the one who passed the check, and only once."""
     if outcome == Outcome.SHARED:
-        return ready_text("PRIVATE", language_of(message))
+        same_caller = message.customer["id"] == first.customer["id"]
+        return ready_text("ALREADY_OPEN" if same_caller else "PRIVATE", language_of(message))
     return ready_text("RELATIVE", language_of(message)) if _writes_for_someone_else(message) else text
 
 

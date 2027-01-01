@@ -9,6 +9,7 @@ from app.engine.reading import (
     Topic,
     _by_script,
     _settled_story,
+    amounts_in,
     find_ids,
     largest_amount,
     read_without_model,
@@ -41,6 +42,33 @@ def test_people_get_answers_in_the_script_they_wrote_in(text, read_as, expected)
 )
 def test_amounts_are_read_the_way_people_write_them(text, amount):
     assert largest_amount(text) == amount
+
+
+@pytest.mark.parametrize(
+    "phone",
+    [
+        "01712345678",
+        "01712-345678",
+        "01712 345 678",
+        "(017) 1234-5678",
+        "01XXX-220871",
+        "1712345678",
+        "+8801712345678",
+        "+880 1712-345678",
+        "+88 01712 345678",
+        "০১৭১২-৩৪৫৬৭৮",
+        "+92 300 1234567",
+    ],
+)
+def test_a_phone_number_is_no_sum_of_money(phone):
+    assert amounts_in(f"They called from {phone}") == []
+    assert amounts_in(f"9,000 taka {phone} number e gese") == [9_000]
+    assert amounts_in(f"{phone} 15000 taka") == [15_000]
+
+
+@pytest.mark.parametrize("text", ["15000 20000", "15000-20000", "15000 and then 20000"])
+def test_two_sums_in_a_row_are_no_phone_number(text):
+    assert amounts_in(text) == [15_000, 20_000]
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel
 
-from app.city.client import CityError
+from app.city.client import TRANSFERS_PER_PAGE, CityError
 from app.city.records import bank_of
 from app.db import utc_now
 from app.engine.trace import CASH, Payment
@@ -40,6 +40,8 @@ class FakeCity:
         # Set by a test: where events go, and what goes wrong with the next freeze requests.
         self.deliver: Callable[[dict], Awaitable] | None = None
         self.trouble: list[CityError] = []
+        # Why a bank refuses the next freeze requests.
+        self.refusals: list[str] = []
         self.new_sims: dict[str, datetime] = {}
         # Files that come with an answer, by what was asked.
         self.attached: dict[str, list[dict]] = {}
@@ -148,10 +150,10 @@ class FakeCity:
             "freezes": freezes,
         }
 
-    async def account_transfers(self, run: str, account_id: str) -> list[dict]:
-        rows = []
-        for payment in self.payments.values():
-            if account_id not in (payment.source, payment.target) or payment.at > self.now():
+    async def account_transfers(self, run: str, account_id: str, until: datetime | None = None) -> list[dict]:
+        rows, latest = [], min(until or self.now(), self.now())
+        for payment in sorted(self.payments.values(), key=lambda p: p.at, reverse=True):
+            if account_id not in (payment.source, payment.target) or payment.at > latest:
                 continue
             out = payment.source == account_id
             other = payment.target if out else payment.source
@@ -166,7 +168,7 @@ class FakeCity:
                     "memo": payment.memo,
                 }
             )
-        return rows
+        return rows[:TRANSFERS_PER_PAGE]
 
     async def open_case(self, run: str, message_id: str) -> str:
         self._cases.setdefault(f"K-{message_id}", [])
@@ -226,6 +228,8 @@ class FakeCity:
                 }
             case "ASK_CALLER":
                 return {"status": "NONE"}
+            case "REQUEST_FREEZE" if self.refusals:
+                return {"status": "REJECTED", "reason": self.refusals.pop(0)}
             case "REQUEST_FREEZE":
                 freeze_id = f"FZ-{len(self._freezes) + 1}"
                 kept = {key: request[key] for key in ("account_id", "amount", "basis")}

@@ -31,12 +31,12 @@ def claimed_ids(texts: Iterable[str], named: Iterable[str | None]) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def claimed_total(reading: dict, answers: Iterable[str], files: Iterable[dict] = ()) -> int | None:
-    """What the caller says was taken in all. A later answer can raise it, as people remember more.
+def claimed_total(readings: Iterable[dict], answers: Iterable[str], files: Iterable[dict] = ()) -> int | None:
+    """What the callers say was taken in all. A later message or answer can raise it, as people remember more.
 
-    A receipt often shows one payment of several, so its amount counts only when the caller names none.
+    A receipt often shows one payment of several, so its amount counts only when the callers name none.
     """
-    told = [reading.get("amount_total"), *(largest_amount(text) for text in answers)]
+    told = [*(said.get("amount_total") for said in readings), *(largest_amount(text) for text in answers)]
     printed = [amount for said in files for amount in said["amounts"]]
     return max((amount for amount in told if amount), default=None) or max(printed, default=None)
 
@@ -66,6 +66,32 @@ def match_payments(
     if named:
         return _add_unnamed(named, strangers, total, count)
     return _search(strangers, own_payments, own_accounts, reported_at, total)
+
+
+def is_another_loss(
+    total: int,
+    known: list[Payment],
+    own_payments: Iterable[Payment],
+    own_accounts: set[str],
+    *,
+    first_reported_at: datetime,
+    reported_at: datetime,
+) -> bool:
+    """Whether someone who writes again and names only a sum means other payments than the `known` ones.
+
+    A sum that also fits the first loss is the first loss, unless the money left only after they had reported that.
+    """
+    own_payments = list(own_payments)
+
+    def matching(named: list[Payment]) -> Found:
+        return match_payments(named, own_payments, own_accounts, reported_at=reported_at, total=total, count=None)
+
+    found = matching([]).payments
+    if not known or not found or {p.ref for p in known} & {p.ref for p in found}:
+        return False
+    if all(payment.at > first_reported_at for payment in found):
+        return True
+    return total not in {payment.amount for payment in known} and matching(known).unsure is not None
 
 
 def _add_unnamed(named: list[Payment], strangers: list[Payment], total: int | None, count: int | None) -> Found:

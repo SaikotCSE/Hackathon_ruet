@@ -49,10 +49,21 @@ def documents_in_force(bank_id: str, on: date, withdrawn: frozenset[str] = froze
 def documents_for_answers(
     bank_id: str, on: date, withdrawn: frozenset[str] = frozenset(), added: list[LibraryDocument] | None = None
 ) -> list[LibraryDocument]:
-    """What customers may hear about: also what was announced and hasn't started, because they ask about the future."""
+    """What customers may hear about: also what was announced and hasn't started, because they ask about the future.
+
+    `added` arrived during the run, in this order. Each document takes the place of the one that it replaces.
+    """
+    newest: dict[str, LibraryDocument] = {}
+    for doc in added or []:
+        newest.pop(doc.replaces, None)
+        newest[doc.id] = doc
     in_force = documents_in_force(bank_id, on, withdrawn)
-    announced = [doc for doc in library() if doc.issuer == bank_id and doc.issued <= on < doc.effective]
-    return [*(added or []), *in_force, *announced]
+    announced = [
+        doc
+        for doc in library()
+        if doc.issuer == bank_id and doc.issued <= on < doc.effective and doc.id not in withdrawn
+    ]
+    return [*newest.values(), *in_force, *announced]
 
 
 def document_from_event(document: dict, withdrawn: str) -> LibraryDocument:

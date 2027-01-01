@@ -32,7 +32,8 @@ class AccessCase:
         self.run = file.run
         self.case = file.case
         self.sender = sender
-        self.message = file.main_message
+        # Whoever asked first gets the check and the answer, also when they write again meanwhile.
+        self.message = file.messages[0]
 
     async def advance(self) -> datetime | None:
         account = await self._account()
@@ -53,7 +54,7 @@ class AccessCase:
         problem = await self._what_is_wrong(account, code, payments)
         if problem:
             return await self._refuse(problem)
-        if account.balance is None or self.message is not self.file.messages[0]:
+        if account.balance is None:
             return await self._refuse("The caller passed the full check, but only the branch can answer this one.")
         return await self._share(account, payments)
 
@@ -133,7 +134,7 @@ class AccessCase:
 
     async def _what_is_wrong(self, account: AccountRecord, code: str, payments: tuple[Payment, ...]) -> str | None:
         """Why the full check failed, or None when it passed."""
-        answer = self.file.answer("ONE_TIME_CODE")
+        answer = self.file.answer("ONE_TIME_CODE", self.message.message_id)
         digits = re.sub(r"\D", "", answer.text.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))) if answer else ""
         if code not in digits:
             return "The caller couldn't give the one-time code sent to the owner's phone."
@@ -141,7 +142,7 @@ class AccessCase:
             # Whoever swapped the SIM gets the code, and knows the payments they made themselves.
             payments = tuple(p for p in payments if p.at < account.sim_changed)
         recent = payments[-_RECENT:]
-        activity = self.file.answer("RECENT_ACTIVITY")
+        activity = self.file.answer("RECENT_ACTIVITY", self.message.message_id)
         wrong = "The caller gave the code but couldn't correctly describe the account's recent activity."
         if activity is None:
             return wrong

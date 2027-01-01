@@ -7,6 +7,7 @@ from app.engine.casefile import CaseFile
 from app.engine.reading import FileKind, read_file
 from app.engine.timeline import StepKind, taka
 from app.llm.recorder import Subject
+from app.llm.router import CAREFUL, Pace
 
 _NAMES = {
     FileKind.POLICE_REPORT: "a police report",
@@ -16,14 +17,14 @@ _NAMES = {
 }
 
 
-async def read_attachments(file: CaseFile, attachments: list[dict]) -> dict[str, dict]:
+async def read_attachments(file: CaseFile, attachments: list[dict], pace: Pace = CAREFUL) -> dict[str, dict]:
     """What the files say, by file id. A file that no model could read is tried again in the next pass."""
     run, known = file.run, file.case.facts.get("files", {})
     for attachment in attachments:
         if attachment["id"] in known:
             continue
         pdf = await run.services.city.file(attachment["url"], run.run_id)
-        reading = await read_file(run.services.llm, pdf, Subject(run.session_id, file.case.id))
+        reading = await read_file(run.services.llm, pdf, Subject(run.session_id, file.case.id), pace)
         if reading is None:
             continue
         known = {**known, attachment["id"]: reading.model_dump(mode="json")}

@@ -12,6 +12,9 @@ from app.rules.model import Evidence, Requirement
 from tests.people import START, VICTIM, account, minute, paid
 
 STORY = Proof(statement=("ST-1",))
+WITH_REPORT = Proof(statement=("ST-1",), police_report=("F-1",))
+WANTS_REPORT = {"status": "REJECTED", "reason": "POLICE_REPORT_REQUIRED"}
+WANTS_MORE = {"status": "REJECTED", "reason": "EVIDENCE_MISSING"}
 
 
 def plan(holder, amount, *, proof=STORY, actions=(), freezes=(), at=5.0, balance=900_000, spent=(), book=None):
@@ -105,6 +108,25 @@ def test_a_report_that_a_bank_asks_for_is_sent_when_it_arrives():
     assert "F-1" in second["evidence"]
 
 
+def test_nothing_else_is_sent_while_a_bank_waits_for_the_report():
+    """More proof of another kind would only cost a second refusal, and some minutes."""
+    first = plan("DW-0009", 20_000, proof=Proof()).actions[0].request
+    refused = sent(first, WANTS_REPORT)
+    waiting = plan("DW-0009", 20_000, proof=STORY, actions=[refused])
+    assert (waiting.actions, waiting.blocked) == ([], [])
+    assert waiting.missing == {Evidence.POLICE_REPORT}
+    [second] = plan("DW-0009", 20_000, proof=WITH_REPORT, actions=[refused]).actions
+    assert "F-1" in second.request["evidence"]
+
+
+def test_while_the_report_is_on_its_way_another_rule_of_the_bank_can_hold_the_money():
+    first = plan("NB-0009", 20_000).actions[0].request
+    assert first["basis"] == "NB-M03"
+    meanwhile = plan("NB-0009", 20_000, actions=[sent(first, WANTS_REPORT)])
+    assert [action.request["basis"] for action in meanwhile.actions] == ["NB-C14"]
+    assert Evidence.POLICE_REPORT in meanwhile.missing
+
+
 def test_a_bank_that_hides_balances_is_asked_for_less_when_there_is_too_little():
     refusal, actions, amounts = {"status": "REJECTED", "reason": "INSUFFICIENT_BALANCE"}, [], []
     for _ in range(3):
@@ -123,6 +145,54 @@ def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes
     with_report = Proof(statement=("ST-1",), police_report=("F-1",))
     confirm = plan("NB-0009", 60_000, freezes=[freeze], proof=with_report, at=15).actions[0].request
     assert (confirm["type"], confirm["evidence"]) == ("CONFIRM_FREEZE", ["TX-1", "F-1"])
+
+
+def test_a_bank_that_misses_proof_for_a_confirmation_gets_all_we_have_once():
+    freeze = frozen("NB-0009", 20_000, "NB-C14", "TEMPORARY")
+    first = plan("NB-0009", 20_000, freezes=[freeze], at=12).actions[0].request
+    refused = sent(first, WANTS_MORE, "confirm FZ-1 #1")
+    [again] = plan("NB-0009", 20_000, freezes=[freeze], at=16, actions=[refused]).actions
+    assert (first["evidence"], again.request["evidence"]) == (["TX-1"], ["TX-1", "NB-0009", "ST-1"])
+    assert again.purpose != refused.purpose
+    both = [refused, sent(again.request, WANTS_MORE, again.purpose)]
+    assert plan("NB-0009", 20_000, freezes=[freeze], at=19, actions=both).actions == []
+
+
+def test_a_report_that_a_bank_wants_for_a_confirmation_is_asked_for_and_then_sent():
+    """Up to 25,000 Tk the circular wants none, but the bank has the last word."""
+    freeze = frozen("NB-0009", 20_000, "NB-C14", "TEMPORARY")
+    first = plan("NB-0009", 20_000, freezes=[freeze], at=12).actions[0].request
+    refused = sent(first, WANTS_REPORT, "confirm FZ-1 #1")
+    waiting = plan("NB-0009", 20_000, freezes=[freeze], at=16, actions=[refused])
+    assert (waiting.actions, waiting.missing) == ([], {Evidence.POLICE_REPORT})
+    [renewal] = plan("NB-0009", 20_000, freezes=[freeze], at=21, actions=[refused]).actions
+    assert renewal.purpose.startswith("renew")
+    [again] = plan("NB-0009", 20_000, freezes=[freeze], at=21, actions=[refused], proof=WITH_REPORT).actions
+    assert (again.request["type"], "F-1" in again.request["evidence"]) == ("CONFIRM_FREEZE", True)
+
+
+def test_a_temporary_freeze_that_needs_no_statement_is_renewed_without_one():
+    old = next(doc for doc in base_rules().documents if doc.id == "NB-C14")
+    only_a_trace = old.freeze.model_copy(update={"needs": [Requirement(evidence=Evidence.TRACE)]})
+    new = old.model_copy(update={"id": "XX-C1", "replaces": "NB-C14", "freeze": only_a_trace})
+    book = base_rules().with_change("NB-C14", new)
+    freeze = frozen("NB-0009", 60_000, "XX-C1", "TEMPORARY")
+    [renewal] = plan("NB-0009", 60_000, freezes=[freeze], at=21, proof=Proof(), book=book).actions
+    assert (renewal.purpose.startswith("renew"), renewal.request["evidence"]) == (True, ["TX-1"])
+
+
+def test_a_permanent_freeze_is_never_renewed_when_a_new_rule_lets_freezes_end():
+    """It has no end of its own. It waits for the proof that confirms it under the new rule."""
+    old = next(doc for doc in base_rules().documents if doc.id == "DW-C11")
+    trace, report = (Requirement(evidence=kind) for kind in (Evidence.TRACE, Evidence.POLICE_REPORT))
+    for_a_while = {"lasts_minutes": 30, "renewable": True, "needs": [trace], "confirm_needs": [trace, report]}
+    new = {"id": "XX-C1", "replaces": "DW-C11", "freeze": old.freeze.model_copy(update=for_a_while)}
+    book = base_rules().with_change("DW-C11", old.model_copy(update=new))
+    freeze = frozen("DW-0009", 40_000, "DW-C11", status="UNDER_REVIEW")
+    waiting = plan("DW-0009", 40_000, freezes=[freeze], at=40, book=book)
+    assert (waiting.actions, waiting.missing) == ([], {Evidence.POLICE_REPORT})
+    [confirm] = plan("DW-0009", 40_000, freezes=[freeze], at=45, proof=WITH_REPORT, book=book).actions
+    assert (confirm.request["type"], confirm.request["evidence"]) == ("CONFIRM_FREEZE", ["TX-1", "F-1"])
 
 
 def test_a_freeze_whose_circular_was_replaced_is_renewed_under_the_new_one():

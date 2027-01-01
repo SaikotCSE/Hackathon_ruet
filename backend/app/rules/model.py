@@ -1,6 +1,6 @@
 """The shape of a bank's fraud rules, and how to choose the one that applies."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date, datetime, time
 from enum import StrEnum
 
@@ -100,13 +100,21 @@ class BankRules(BaseModel):
     bank_id: str
     documents: list[RuleDocument]
 
-    def choose_freeze(self, amount: int, have: set[Evidence]) -> FreezeChoice | None:
+    def choose_freeze(
+        self, amount: int, have: set[Evidence], wants_report: Collection[str] = ()
+    ) -> FreezeChoice | None:
         """Prefer a rule whose proof is complete, and among those a permanent freeze.
 
         When proof is missing, a rule that waits for a police report comes last: that takes the caller the longest.
+        `wants_report` names documents under which the bank has asked for such a report, whatever we read in them.
         """
         choices = [
-            FreezeChoice(basis=doc.id, rule=doc.freeze, missing=doc.freeze.proof_for(amount) - have)
+            FreezeChoice(
+                basis=doc.id,
+                rule=doc.freeze,
+                missing=(doc.freeze.proof_for(amount) | ({Evidence.POLICE_REPORT} if doc.id in wants_report else set()))
+                - have,
+            )
             for doc in self.documents
             if doc.freeze and (doc.freeze.max_total is None or amount <= doc.freeze.max_total)
         ]

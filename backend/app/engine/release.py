@@ -97,6 +97,15 @@ class ReleaseCase:
                 .where(Case.session_id == self.run.session_id, Freeze.freeze_id == freeze_id, ~Freeze.earlier_shift)
             )
 
+    async def _reasons_for(self, freeze_id: str) -> list[str] | None:
+        """The evidence that we sent for this freeze, or None when it is from before this shift."""
+        async with self.run.services.db.transaction() as session:
+            return await session.scalar(
+                select(Freeze.evidence).where(
+                    Freeze.session_id == self.run.session_id, Freeze.freeze_id == freeze_id, ~Freeze.earlier_shift
+                )
+            )
+
     async def _save_earlier_freeze(self, freeze: dict, account: AccountRecord) -> None:
         async with self.run.services.db.transaction() as session:
             session.add(
@@ -125,10 +134,21 @@ class ReleaseCase:
         )
 
     async def _frozen_payment(self, freeze: dict, account: AccountRecord) -> Payment | None:
-        """The payment that the freeze holds: the newest one in with that amount, or a larger one."""
+        """The payment that the freeze holds.
+
+        For a freeze of our own we know it. The amount alone could point to somebody's wages, because a bank may freeze
+        one payment in parts. An older freeze has only its amount: it holds the newest payment from before this shift
+        with that amount, or a larger one.
+        """
         arrivals = [p for p in await self.run.records.payments(account.id) if p.target == account.id]
-        exact = [p for p in arrivals if p.amount == freeze["amount"]]
-        larger = [p for p in arrivals if p.amount > freeze["amount"]]
+        reasons = await self._reasons_for(freeze["freeze_id"])
+        if reasons is not None:
+            held = [p for p in arrivals if p.ref in reasons]
+            stolen = await self._stolen_tonight()
+            return next((p for p in held if p.ref in stolen), held[-1] if held else None)
+        earlier = [p for p in arrivals if p.at <= self.run.starts_at]
+        exact = [p for p in earlier if p.amount == freeze["amount"]]
+        larger = [p for p in earlier if p.amount > freeze["amount"]]
         return (exact or larger or [None])[-1]
 
     async def _decide(self, freeze: dict, account: AccountRecord, payment: Payment | None) -> dict:
@@ -201,7 +221,8 @@ class ReleaseCase:
     ) -> tuple[list[str], bool, bool, bool]:
         """Facts in words, and the three that decide: a regular sender, a business, a theft report."""
         if payment is None:
-            return [f"No payment of {taka(freeze['amount'])} or more came into {account.id}."], False, False, False
+            missing = f"We found no payment of {taka(freeze['amount'])} or more in {account.id} behind this freeze."
+            return [missing], False, False, False
         history = await self.run.records.payments(account.id)
         sender = payment.source or "an account we can't see"
         earlier = [
@@ -238,20 +259,18 @@ class ReleaseCase:
         business = account.type.upper() in _BUSINESS and payment.amount <= usual
         if business:
             facts.append("The account is a working business, and this payment fits its usual income.")
-        stolen = await self._reported_stolen(payment)
+        stolen = payment.ref in await self._stolen_tonight()
         if stolen:
             facts.append("This payment carries money that someone reported stolen tonight.")
         return facts, regular, business, stolen
 
-    async def _reported_stolen(self, payment: Payment) -> bool:
-        """A report alone isn't enough: another case must have judged the money to be stolen."""
+    async def _stolen_tonight(self) -> set[str]:
+        """Payments that carry stolen money. A report alone isn't enough: another case must have judged it so."""
         async with self.run.services.db.transaction() as session:
             others = await session.scalars(
                 select(Case.facts).where(Case.session_id == self.run.session_id, Case.id != self.case.id)
             )
-            return any(
-                hop["ref"] == payment.ref for facts in others for hop in (facts.get("trace") or {}).get("hops", [])
-            )
+            return {hop["ref"] for facts in others for hop in (facts.get("trace") or {}).get("hops", [])}
 
     def _release_documents(self, bank: str) -> list[str]:
         return [*self.run.rules_of(bank).release_documents, "CN-02"]

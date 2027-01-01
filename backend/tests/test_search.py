@@ -1,4 +1,6 @@
-from app.engine.search import claimed_ids, claimed_total, match_payments
+import pytest
+
+from app.engine.search import claimed_ids, claimed_total, is_another_loss, match_payments
 from tests.people import MULE, SECOND_MULE, SHOP, VICTIM, minute, paid
 
 FIRST = paid("TX-10001", VICTIM, MULE, 12_000, 0)
@@ -33,6 +35,29 @@ def test_nothing_is_guessed_when_several_payments_could_be_meant():
     assert find([]).payments == []
 
 
+@pytest.mark.parametrize(
+    ("total", "payment", "is_another"),
+    [
+        (15_000, paid("TX-10005", VICTIM, "OH-0005", 15_000, 1), True),
+        # The same sum again means the same loss, unless it left after they had written.
+        (12_000, paid("TX-10005", VICTIM, "OH-0005", 12_000, 1), False),
+        (12_000, paid("TX-10005", VICTIM, "OH-0005", 12_000, 6), True),
+        # Together with the first payment it makes the new sum, so it belongs to the first loss.
+        (20_000, paid("TX-10005", VICTIM, "OH-0005", 8_000, 1), False),
+        # Nothing in the records fits, so nothing speaks for a second loss.
+        (77_000, paid("TX-10005", VICTIM, "OH-0005", 15_000, 1), False),
+    ],
+)
+def test_someone_who_names_another_sum_may_mean_a_second_theft(total, payment, is_another):
+    times = {"first_reported_at": minute(5), "reported_at": minute(10)}
+    assert is_another_loss(total, [FIRST], [FIRST, payment], {VICTIM}, **times) == is_another
+
+
+def test_a_later_message_can_raise_the_total():
+    first, second = {"amount_total": 12_000}, {"amount_total": 21_000}
+    assert claimed_total([first, second, {"amount_total": None}], []) == 21_000
+
+
 def test_ids_and_amounts_are_read_from_answers_in_bangla_digits():
     assert claimed_ids(["আমার TX-১০০০১ দেখুন"], ["TX-10002", None]) == ["TX-10002", "TX-10001"]
-    assert claimed_total({"amount_total": 5_000}, ["mot 21,000 taka"]) == 21_000
+    assert claimed_total([{"amount_total": 5_000}], ["mot 21,000 taka"]) == 21_000

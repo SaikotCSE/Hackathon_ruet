@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import defaultdict
 
 from sqlalchemy import select, update
 
@@ -10,6 +11,7 @@ from app.engine.closing import Outcome, language_of
 from app.engine.questions import answer_question
 from app.engine.reading import Reading, Story, Topic, read_message, read_without_model
 from app.engine.run import Run
+from app.engine.search import claimed_total, is_another_loss, match_payments
 from app.engine.tables import Case, CaseKind, LlmCall, Message
 from app.engine.templates import ready_text
 from app.engine.theft import same_name
@@ -113,17 +115,59 @@ class Intake:
 
     async def _find_case(self, message: Message, reading: Reading, kind: CaseKind) -> Case | None:
         """An open or closed case of this run about the same matter."""
+        cases: dict[int, Case] = {}
+        messages: dict[int, list[Message]] = defaultdict(list)
         async with self._db.transaction() as session:
             rows = await session.execute(
                 select(Case, Message)
                 .join(Message, Message.case_id == Case.id)
                 .where(Case.session_id == self._run.session_id, Case.kind == kind)
-                .order_by(Case.closed_at.is_not(None), Case.id)
+                .order_by(Case.closed_at.is_not(None), Case.id, Message.id)
             )
             for case, other in rows:
-                if _same_matter(message, reading, case, other) and not _begins_anew(message, reading, case, other):
-                    return case
+                cases[case.id] = case
+                messages[case.id].append(other)
+        for case in cases.values():
+            belongs_here = any(
+                _same_matter(message, reading, case, other) and not _begins_anew(message, reading, case, other)
+                for other in messages[case.id]
+            )
+            if belongs_here and not await self._tells_of_another_theft(message, reading, case, messages[case.id]):
+                return case
         return None
+
+    async def _tells_of_another_theft(
+        self, message: Message, reading: Reading, case: Case, before: list[Message]
+    ) -> bool:
+        """The same person can lose money twice in a night, and few people name a payment id. So we look at their own
+        records: did the sum that they name now leave in other payments than those of the first case?"""
+        names_an_id = bool(message.transfer_ref or reading.transfer_ids)
+        if case.kind != CaseKind.THEFT or names_an_id or not reading.amount_total or reading.for_someone_else:
+            return False
+        records, own_accounts = self._run.records, set(message.customer["accounts"])
+        refs = set(case.facts.get("refs", [])).union(*(_named_ids(other) for other in before))
+        try:
+            named = [await records.transfer(ref) for ref in sorted(refs)]
+            payments = [payment for account_id in own_accounts for payment in await records.payments(account_id)]
+        except CityError as error:
+            log.info("could not look for a second theft: %s", error.code)
+            return False
+        first_reported_at = before[0].at
+        known = [payment for payment in named if payment and payment.source in own_accounts]
+        if not known:
+            # The case may not have looked yet. This is how it will find its payments.
+            total = claimed_total([other.reading or {} for other in before], [])
+            known = match_payments(
+                [], payments, own_accounts, reported_at=first_reported_at, total=total, count=None
+            ).payments
+        return is_another_loss(
+            reading.amount_total,
+            known,
+            payments,
+            own_accounts,
+            first_reported_at=first_reported_at,
+            reported_at=message.at,
+        )
 
     async def _open_case(self, message: Message, reading: Reading, kind: CaseKind) -> int:
         """The city names the same case again if we ask twice, so a crash in between does no harm."""
@@ -244,10 +288,14 @@ def _kind_of(message: Message, reading: Reading) -> CaseKind | None:
     return CaseKind.ACCESS if about_others or (others and wants_to_see and not names_a_payment) else None
 
 
+def _named_ids(message: Message) -> set[str]:
+    return {message.transfer_ref, *(message.reading or {}).get("transfer_ids", [])} - {None}
+
+
 def _same_matter(message: Message, reading: Reading, case: Case, other: Message) -> bool:
     """Same payment, same customer, or a relative and the owner reporting the same loss."""
     refs = {message.transfer_ref, *reading.transfer_ids} - {None}
-    known = {other.transfer_ref, *case.facts.get("refs", []), *(other.reading or {}).get("transfer_ids", [])} - {None}
+    known = _named_ids(other) | set(case.facts.get("refs", []))
     if refs & known:
         return True
     if case.kind == CaseKind.ACCESS:

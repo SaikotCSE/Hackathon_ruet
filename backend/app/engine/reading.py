@@ -11,12 +11,21 @@ from pydantic import BaseModel, Field
 
 from app.llm.gemini import Prompt
 from app.llm.recorder import Llm, Subject
-from app.llm.router import CAREFUL, URGENT
+from app.llm.router import CAREFUL, URGENT, Pace
 
 TRANSFER_ID = re.compile(r"\bTX-\d{4,}\b", re.IGNORECASE)
 ACCOUNT_ID = re.compile(r"\b(?:BC|DW|NB|OH|SK)-\d{4,}\b", re.IGNORECASE)
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 _DASH = re.compile(r"\s*[-\u2010-\u2015]\s*")
+# Phone numbers, which are no sums of money. Logs hide more than this (see `app.privacy`), but here two sums in a row,
+# such as "15000 20000", must stay what they are. Byte City leaves out the operator's digits: 01XXX-123456.
+_GAP = r"[\s().\-\u2010-\u2015]{0,3}"
+_PHONE = re.compile(
+    rf"(?<!\d)(?:(?:(?:\+|00)?88{_GAP})?01[3-9X](?:{_GAP}[\dX]){{8}}"
+    rf"|(?:\+|00)?880{_GAP}1[3-9](?:{_GAP}\d){{8}}"
+    rf"|1[3-9]\d{{8}}|\+\d(?:{_GAP}\d){{9,13}}?)(?!\d)",
+    re.IGNORECASE,
+)
 
 
 class Topic(StrEnum):
@@ -176,9 +185,9 @@ def _settled_story(reading: Reading | AnswerReading) -> Story:
     return Story.DISPUTE if reading.story == Story.TRICKED and reading.paid_knowingly else reading.story
 
 
-async def read_file(llm: Llm, pdf: bytes, subject: Subject) -> FileReading | None:
+async def read_file(llm: Llm, pdf: bytes, subject: Subject, pace: Pace = CAREFUL) -> FileReading | None:
     prompt = Prompt(instructions=_READ_FILE, content="Read the attached file.", pdfs=(pdf,))
-    reading = await llm.ask("read file", prompt, FileReading, CAREFUL, subject)
+    reading = await llm.ask("read file", prompt, FileReading, pace, subject)
     if reading is not None:
         reading.transfer_ids = find_ids(TRANSFER_ID, *reading.transfer_ids)
         reading.account_ids = find_ids(ACCOUNT_ID, *reading.account_ids)
@@ -242,7 +251,9 @@ def largest_amount(text: str) -> int | None:
 
 def amounts_in(text: str) -> list[int]:
     """The sums of money in a text: '85 hajar' is 85,000 and '1,30,000' is 130,000."""
-    plain = TRANSFER_ID.sub(" ", ACCOUNT_ID.sub(" ", text.translate(_BANGLA_DIGITS)))
+    plain = text.translate(_BANGLA_DIGITS)
+    for other_number in (TRANSFER_ID, ACCOUNT_ID, _PHONE):
+        plain = other_number.sub(" ", plain)
     amounts = []
     for number, unit in _AMOUNT.findall(plain):
         value = float(number.replace(",", "") or 0) * _MULTIPLIER.get(unit.lower(), 1)

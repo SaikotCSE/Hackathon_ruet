@@ -130,7 +130,9 @@ def _request_freeze(
         Evidence.APPROVAL: approval,
     }
     have = {kind for kind, ids in evidence_by_kind.items() if ids}
-    choice = rules.choose_freeze(amount, have)
+    # Under a document that the bank read more strictly than we did, only the report can help.
+    wants_report = {a.request["basis"] for a in requests if _refused_for(a, "POLICE_REPORT_REQUIRED")}
+    choice = rules.choose_freeze(amount, have, wants_report)
     if choice is None:
         plan.blocked.append(f"{account.bank} has no rule that lets us freeze {taka(amount)} in {account.id}.")
         return
@@ -139,7 +141,7 @@ def _request_freeze(
         reason = (refused[-1].result or {}).get("reason") if refused else "one was accepted before"
         plan.blocked.append(f"{account.bank} takes one freeze request per account in a case ({reason}).")
         return
-    if _refusals(requests, "POLICE_REPORT_REQUIRED") and not proof.police_report:
+    if wants_report and not proof.police_report:
         plan.missing.add(Evidence.POLICE_REPORT)
     if choice.missing:
         _get_missing(choice.missing, choice.basis, account.id, account.bank, amount, trace_ids, actions, plan)
@@ -173,8 +175,12 @@ def _request_freeze(
     )
 
 
+def _refused_for(action: Action, reason: str) -> bool:
+    return (action.result or {}).get("reason") == reason
+
+
 def _refusals(requests: list[Action], reason: str) -> int:
-    return sum((request.result or {}).get("reason") == reason for request in requests)
+    return sum(_refused_for(request, reason) for request in requests)
 
 
 def _less_after_refusals(amount: int, small_spending: int, refusals: int) -> int:
@@ -261,7 +267,6 @@ def _look_after(
         plan.blocked.append(f"No current rule of {freeze.bank} lets us keep freeze {freeze.freeze_id}.")
         return
     basis, rule = current
-    needed = rule.proof_to_confirm(freeze.amount) if rule.is_temporary else rule.proof_for(freeze.amount)
     evidence_by_kind = {
         Evidence.TRACE: tuple(hop.payment.ref for hop in holding.arrivals),
         Evidence.ACCOUNT_CHECK: (freeze.account_id,),
@@ -269,10 +274,17 @@ def _look_after(
         Evidence.POLICE_REPORT: proof.police_report,
         Evidence.APPROVAL: _approval(actions, freeze.account_id, freeze.amount),
     }
-    missing = {kind for kind in needed if not evidence_by_kind[kind]}
+    have = {kind for kind, ids in evidence_by_kind.items() if ids}
+    needed = rule.proof_to_confirm(freeze.amount) if rule.is_temporary else rule.proof_for(freeze.amount)
+    # As with a request, a bank that wants more than we read in its document gets all the proof we have.
+    tried = [a for a in confirms if a.request["basis"] == basis]
+    if _refusals(tried, "POLICE_REPORT_REQUIRED"):
+        needed = needed | have | {Evidence.POLICE_REPORT}
+    elif _refusals(tried, "EVIDENCE_MISSING"):
+        needed = needed | have
+    missing = needed - have
     evidence = [ref for kind in Evidence if kind in needed for ref in evidence_by_kind[kind]]
-    tried = [a for a in confirms if a.request["basis"] == basis and a.request["evidence"] == evidence]
-    if not missing and not tried:
+    if not missing and not any(a.request["evidence"] == evidence for a in tried):
         what = f"{taka(freeze.amount)} freeze on {freeze.account_id}"
         title = f"Asked {freeze.bank} to confirm the {what} under {basis}"
         why = "The rule behind this freeze was replaced, so the bank wants it confirmed under the new one."
@@ -297,10 +309,11 @@ def _look_after(
         return
     trace_ids = evidence_by_kind[Evidence.TRACE]
     _get_missing(missing, basis, freeze.account_id, freeze.bank, freeze.amount, trace_ids, actions, plan)
-    if rule.renewable and proof.statement:
+    # A freeze without an end has nothing to renew, also when a new rule gives an end to the next ones.
+    first_proof = rule.proof_for(freeze.amount)
+    if rule.renewable and freeze.ends_at is not None and first_proof <= have:
         renew_at = _time_to_renew(freeze, rule, actions)
         if now >= renew_at:
-            first_proof = rule.proof_for(freeze.amount)
             evidence = [ref for kind in Evidence if kind in first_proof for ref in evidence_by_kind[kind]]
             plan.actions.append(_renewal(freeze, basis, evidence, rules.channel(now)))
         else:

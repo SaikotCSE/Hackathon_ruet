@@ -4,9 +4,11 @@ Every pass starts from the database and the banks' records, so it doesn't matter
 one ended a second ago or before a restart.
 """
 
+import logging
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
+from app.city.client import CityError
 from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
 from app.engine.assess import Assessment, Opinion, Verdict, against_a_correction, assess
@@ -19,12 +21,15 @@ from app.engine.money import MoneyPlan, Proof, plan_account, plan_release
 from app.engine.reading import FileKind, Story, read_answer
 from app.engine.search import Found, claimed_ids, claimed_total, match_payments
 from app.engine.signs import AccountCheck, Nature, check_account, earlier_dealings
-from app.engine.tables import CaseKind, Correction, Freeze, Statement
+from app.engine.tables import CaseKind, Correction, Freeze, Message, Statement
 from app.engine.timeline import StepKind, counted, taka
 from app.engine.trace import CASH, SMALL_PAYMENT, Payment, Trace, follow
 from app.engine.writing import second_opinion
 from app.llm.recorder import Subject
+from app.llm.router import BRIEF
 from app.rules.model import Evidence
+
+log = logging.getLogger(__name__)
 
 _LOOK_AGAIN = timedelta(minutes=2)
 _GIVE_UP_ASKING = timedelta(minutes=15)
@@ -53,6 +58,12 @@ class TheftCase:
 
     async def advance(self) -> datetime | None:
         """Returns the city time to look again, or None when the case is closed."""
+        next_look = await self._work()
+        # Last, because a model needs seconds for a file and nothing else should wait for that.
+        await self._compare_files()
+        return next_look
+
+    async def _work(self) -> datetime | None:
         found = await self._find_payments()
         await self._hand_over(found)
         await self._ask_first_questions(found)
@@ -75,15 +86,14 @@ class TheftCase:
     async def _find_payments(self) -> Found:
         """Keep what an earlier pass found, and add to it when the caller remembers more."""
         file, records = self.file, self.run.records
-        message = file.main_message
-        reading = message.reading or {}
+        readings = [message.reading or {} for message in file.messages]
         answers = [s.text for s in file.statements if s.status == "AVAILABLE"]
-        # Files that came with the message were read together with it.
+        # Files that came with a message were read together with it. `_compare_files` checks them in the end.
         files = await read_attachments(file, [attached for s in file.statements for attached in s.attachments])
         named_ids = claimed_ids(
             [m.text for m in file.messages] + answers,
             [*self.case.facts.get("refs", []), *(m.transfer_ref for m in file.messages)]
-            + [ref for said in (reading, *files.values()) for ref in said.get("transfer_ids", [])],
+            + [ref for said in (*readings, *files.values()) for ref in said.get("transfer_ids", [])],
         )
         own_accounts = set(self._own_accounts()) or await self._accounts_of_the_person_named()
         named, foreign = [], []
@@ -99,11 +109,12 @@ class TheftCase:
             named,
             own_payments.values(),
             own_accounts,
-            reported_at=message.at,
+            # More money can leave after the first message. The one that tells of it also names a sum.
+            reported_at=max([file.main_message.at, *(m.at for m in file.messages if _names_a_sum(m))]),
             total=claimed_total(
-                reading, [s.text for s in file.statements if s.info == "AMOUNT_AND_TIME"], files.values()
+                readings, [s.text for s in file.statements if s.info == "AMOUNT_AND_TIME"], files.values()
             ),
-            count=reading.get("payment_count"),
+            count=max((said["payment_count"] for said in readings if said.get("payment_count")), default=None),
         )
         await compare_with_records(file, files)
         for payment in foreign:
@@ -127,6 +138,19 @@ class TheftCase:
             )
             await file.remember(refs=refs, accounts=sorted({p.source for p in found.payments}))
         return found
+
+    async def _compare_files(self) -> None:
+        """Files that came with a message were read only together with it, so a wrong receipt would go unnoticed.
+        This reads each one by itself and compares it with the bank's records."""
+        for attached in (attached for message in self.file.messages for attached in message.attachments):
+            try:
+                read = await read_attachments(self.file, [attached], BRIEF)
+                await compare_with_records(self.file, read)
+            except CityError as error:
+                log.info("case %d: could not compare a file yet: %s", self.case.id, error.code)
+                return
+            if not read:
+                return  # No model has time now. A later pass tries again.
 
     async def _hand_over(self, found: Found) -> None:
         """A relative may bank elsewhere. The case belongs to the bank of the person who lost the money."""
@@ -508,8 +532,10 @@ class TheftCase:
                 await self._ask("POLICE_REPORT")
             for planned in plan.actions:
                 await self.sender.send(self.case, planned)
+            asked_before = self.file.actions_of("REQUEST_FREEZE", account_id=account_id)
+            title = "No further freeze request sent" if asked_before else "No freeze request sent"
             for reason in plan.blocked:
-                await self.file.note_once(StepKind.DECISION, "No freeze request sent", reason, about_bank=holding.bank)
+                await self.file.note_once(StepKind.DECISION, title, reason, about_bank=holding.bank)
             await self._watch(account_id, holding.remaining)
         return plans
 
@@ -570,11 +596,11 @@ class TheftCase:
         """A report counts only if its payment and amount match the bank's records."""
         stolen = {hop.payment.ref: hop.payment.amount for hop in trace.hops if hop.depth == 0}
         asked_for = [f for s in self.file.statements if s.info == "POLICE_REPORT" for f in s.attachments]
-        # People also send it unasked. Reading every file costs time and money, so only where a bank may want a report.
+        # People also send it unasked. Reading takes time, so a freeze waits for it only where a bank may want a report.
         may_be_wanted = any(
             Evidence.POLICE_REPORT in self.run.rules_of(holding.bank).everything_it_may_ask(holding.arrived)
             for holding in trace.holdings.values()
-        )
+        ) or any((action.result or {}).get("reason") == "POLICE_REPORT_REQUIRED" for action in self.file.actions)
         files = await read_attachments(self.file, self.file.attachments if may_be_wanted else asked_for)
         for file_id, said in files.items():
             if said["kind"] != FileKind.POLICE_REPORT and file_id not in {f["id"] for f in asked_for}:
@@ -671,6 +697,10 @@ class TheftCase:
 
 
 _BANKS = ("BCB", "DOEL", "NEON", "OHB", "SKY")
+
+
+def _names_a_sum(message: Message) -> bool:
+    return bool((message.reading or {}).get("amount_total"))
 
 
 def _trail_in_words(trace: Trace) -> str:

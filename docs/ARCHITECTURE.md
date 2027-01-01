@@ -91,12 +91,14 @@ Three kinds of cases use the same loop:
 the owner's phone and must name a real, recent payment. If the SIM was changed in the last 72 hours, only older payments
 count, because whoever swapped it gets the code and knows the payments they made themselves. Whoever passes hears the
 balance and the latest payments, and our own record keeps only dots in their place. Everyone else hears nothing, and the
-bank is asked to call the owner.
+bank is asked to call the owner. Whoever writes again while the check is running gets the answer once, as the reply to
+their first message.
 
-**Files are claims too.** Receipts, bank messages and police reports come as PDFs, and some are scans. Gemini reads each
-file once, and code compares the payment ids and amounts with the bank's records. A receipt can find a payment that the
+**Files are claims too.** Receipts, bank messages and police reports come as PDFs, and some are scans. Gemini reads
+them, and code compares the payment ids and amounts with the bank's records. A receipt can find a payment that the
 caller couldn't name. A police report counts only if its payment and amount are right, also when it came unasked with
-the first message. A file that disagrees with the records is marked on the case, and the records win.
+the first message. A file that disagrees with the records is marked on the case, and the records win. A file that comes
+with a message is read together with it, so a freeze doesn't wait. It is read by itself and compared after that.
 
 A case with a live freeze stays open until six city minutes before the run ends. A rule can change at any time, and a
 closed case could no longer confirm its freeze under the new rule. A release can still be sent until two minutes before
@@ -106,6 +108,10 @@ the end, because an honest owner shouldn't wait for the next shift.
 payment id, amount or file, they get a new case. The same is true when a relative wrote first and the owner follows. A
 message without anything new is added to the closed case. A case that a relative began belongs to the victim's bank as
 soon as we know which one that is.
+
+**One person can lose money twice in a night**, and few people name a payment id when they write again. So their own
+records decide. If the sum in the new message went out in other payments, they get a second case. If it is the old sum,
+or a larger one that the old payment and another one make together, the message joins the first case and adds to it.
 
 ## 3. How a theft is decided
 
@@ -164,8 +170,9 @@ bank's own documents count, a newer one replaces an older one, and a circular be
 | Skyline Bank | A trace and a statement | It isn't connected, so owners, balances and onward payments are hidden |
 
 **A refusal teaches us something, and we never send the same request twice.** If a bank misses proof, it gets all the
-proof we have. If it wants a police report, we ask the caller for one. If it holds less than we asked for and doesn't
-show balances, we first take off the everyday payments that we saw, and then ask for half.
+proof we have. If it wants a police report, we ask the caller for one and send nothing more under that document until it
+comes, because every refusal costs minutes. Both also hold when a bank refuses to confirm a freeze. If a bank holds less
+than we asked for and doesn't show balances, we first take off the everyday payments that we saw, and then ask for half.
 
 If the API and a document disagree, the API wins. Neon's document promises 30 minutes for a temporary freeze, but in
 practice it ended after 20. The service learns the real length from freezes that ended early, and renews after a third
@@ -177,7 +184,8 @@ them wrong, for example by taking a limit that was named only for comparison. As
 them right. The change counts for that run only. Freezes that the bank puts under review are confirmed again with the
 proof that the new document wants, including an approval if it needs one. If no model answers, we keep the old conditions
 under the new document's name and mark the case as unsure. A temporary freeze is renewed and confirmed under the document
-that took the place of its own.
+that took the place of its own. A permanent one is only confirmed, because a bank could take a renewal for a second
+freeze.
 
 ## 5. The main design decisions
 
@@ -260,7 +268,10 @@ sure of and the next step. Code builds it from the same records that the timelin
 whose, and a bank that finds one wrong report stops trusting the rest. It was also a quarter of our model cost.
 
 Only answers to ordinary questions are written by the model. It gets the bank's documents and notices with their dates,
-must name the source it used, and has to say when they don't answer the question.
+must name the source it used, and has to say when they don't answer the question. Code then looks for every number of
+the answer in those sources. We have no text of a circular that arrives as a PDF during the run, so there a second call
+lists the numbers in it. That call sees neither the question nor the answer, so it can't confirm a number that somebody
+made up.
 
 ### One small process.
 
@@ -298,7 +309,8 @@ A freeze is a belief, and beliefs change:
 - **The caller's answer changes the picture.** The answer to "how did it happen?" is read as a story of its own. If it
   shows a purchase instead of a theft, the freeze is released, the case closes as rejected, and the customer is told.
 - **The account's owner explains the money.** A release case compares the explanation with who really paid. Being the
-  owner, being in need or being in a hurry is not enough.
+  owner, being in need or being in a hurry is not enough. For a freeze of our own we know which payment it holds. Its
+  amount alone could point to the owner's wages, because a bank may freeze one stolen payment in parts.
 - **The rule is withdrawn.** The freeze is confirmed under a current rule or given up.
 
 Each reversal is a step in the timeline: what we believed, what we learned, and for how many minutes the money was
@@ -366,7 +378,8 @@ $0.003, and a whole run with nine cases and three other messages about $0.012. W
 
 - The documents are never sent whole. Freezing rules are data, and a question gets only the few documents whose titles
   fit it.
-- Each message, answer and PDF is read once, and the result is saved.
+- Each message and answer is read once, and the result is saved. Only a PDF that comes with a message is read twice:
+  together with it, and once by itself.
 - A second opinion is asked only when the signs point both ways.
 - Replies about cases and reports to banks are put together by code and cost nothing.
 

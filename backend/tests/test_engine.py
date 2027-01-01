@@ -3,6 +3,7 @@
 import asyncio
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from app.engine.assess import Opinion
 from app.engine.lessons import opposite_decision
 from app.engine.questions import Choice, ReadyAnswer
 from app.engine.reading import AnswerReading, Story, Topic
+from app.engine.results import _how_long_it_lasts, apply_result
 from app.engine.tables import Action, ActionStatus, Case, CaseKind, Correction, Freeze, Step
 from app.engine.theft import TheftCase
 from app.engine.timeline import StepKind
@@ -26,10 +28,11 @@ from app.engine.writing import Match, SecondOpinion, StoryCheck
 from app.portal.access import Viewer
 from app.portal.case_routes import list_messages
 from app.portal.tables import Role, User
+from app.rules.book import base_rules
 from app.seed import seed
 from tests.fake_city import BALANCE, CODE, MINUTE, FakeCity, FakeLlm
 from tests.live import THEFT, TRICKED, WORDS, play, reading, rows, start
-from tests.people import MULE, VICTIM, minute, paid
+from tests.people import MULE, START, VICTIM, minute, paid
 
 
 async def leave_unfinished_work(db: Database, city: FakeCity) -> None:
@@ -165,6 +168,96 @@ def test_a_believable_story_does_not_free_money_that_another_case_found_to_be_st
         assert "in case K-MSG-1" in found.detail
 
     play(scenario, {("MSG-2", "SOURCE_OF_MONEY"): "These are my wages for December"})
+
+
+WAGES = [paid(f"TX-60001{n}", "NB-0300", MULE, 30_000, -(n * 30 + 1) * 24 * 60, "wages") for n in range(3)]
+
+
+def test_stolen_money_that_was_frozen_in_parts_is_not_taken_for_the_owners_wages(quick):
+    """Doel freezes at most 50,000 Tk at once, and the rest can be as large as what the employer always pays."""
+    theft = paid("TX-700003", VICTIM, MULE, 80_000, -4)
+    told = reading(Story.TRICKED).model_copy(update={"amount_total": 80_000})
+    asks = {"topic": Topic.RELEASE, "cannot_use_own_money": True, "amount_total": 30_000}
+    wants_wages = reading(Story.NOT_SAID).model_copy(update=asks)
+    llm = FakeLlm(
+        read_message=lambda text: wants_wages if "my wages" in text else told,
+        compare_story=StoryCheck(match=Match.MATCHES, because="The same employer pays 30,000 every month."),
+    )
+
+    async def scenario(db, city):
+        engine = start(db, city, llm)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, theft.ref)
+        city._later(5, city.write("MSG-2", "DOEL", MULE, "Please release my wages of 30,000", None))
+        await city.until_the_end()
+        await engine.stop()
+        assert [request["amount"] for request in city.sent("REQUEST_FREEZE")] == [50_000, 30_000]
+        assert city.closings["K-MSG-2"]["outcome"] == "RELEASE_REFUSED"
+        assert not city.sent("RELEASE_FREEZE")
+        assert [freeze.status for freeze in await rows(db, city, Freeze)] == ["ACTIVE", "ACTIVE"]
+        [decision] = [step for step in await rows(db, city, Step) if step.title == "Decided to keep the freeze"]
+        assert theft.ref in decision.evidence
+
+    play(scenario, {("MSG-2", "SOURCE_OF_MONEY"): "It is my salary, 30,000 every month"}, [theft, *WAGES])
+
+
+def test_a_payment_that_came_tonight_cannot_be_what_an_older_freeze_holds(quick):
+    strange = paid("TX-610000", "OH-0301", MULE, 30_000, -26 * 60)
+    wages_tonight = paid("TX-620000", "NB-0300", MULE, 30_000, 1, "wages")
+    asks = reading(Story.NOT_SAID).model_copy(update={"topic": Topic.RELEASE, "cannot_use_own_money": True})
+    llm = FakeLlm(read_message=asks, compare_story=StoryCheck(match=Match.CANNOT_TELL, because="Nobody knows."))
+
+    async def scenario(db, city):
+        city.freeze_earlier(MULE, 30_000)
+        engine = start(db, city, llm)
+        await city.begin("BCB", "DOEL")
+        city._later(2, city.write("MSG-1", "DOEL", MULE, "Please release my wages", None))
+        await city.until_the_end()
+        await engine.stop()
+        assert city.closings["K-MSG-1"]["outcome"] == "RELEASE_REFUSED"
+        [case] = await rows(db, city, Case)
+        assert case.facts["payment"] == strange.ref
+
+    play(scenario, payments=[strange, wages_tonight, *WAGES[1:]])
+
+
+def test_a_bank_has_the_last_word_on_how_long_a_freeze_lasts():
+    """What these rows say would count for the freezes of every other test, so they are never saved."""
+
+    async def scenario(db, city):
+        async with db.transaction() as session:
+            played = RunSession(server=city.url, run_id="R-1")
+            session.add(played)
+            await session.flush()
+            case = Case(session_id=played.id, kind=CaseKind.THEFT, bank="BCB", opened_at=START)
+            session.add(case)
+            await session.flush()
+            run = SimpleNamespace(
+                session_id=played.id, now=START, rules_of=lambda bank: base_rules().for_bank(bank, START.date())
+            )
+            facts = {"session_id": played.id, "case_id": case.id, "bank": "NEON", "account_id": "NB-0009"}
+            facts |= {"amount": 30_000, "basis": "XX-C1", "kind": "TEMPORARY", "placed_at": START}
+
+            # Nobody knows when a freeze from an earlier shift was placed, so its end teaches nothing.
+            for freeze_id, earlier_shift, lasts in (("FZ-1", True, 30), ("FZ-2", False, 20)):
+                ended = {"status": "LAPSED", "ended_at": minute(lasts - 10 if earlier_shift else lasts)}
+                session.add(Freeze(freeze_id=freeze_id, earlier_shift=earlier_shift, **facts, **ended))
+                await session.flush()
+                assert await _how_long_it_lasts(session, run, "NEON", "XX-C1") == timedelta(minutes=lasts)
+
+            # A changed rule can make a renewal permanent, and then it has no end that we could write down.
+            live = Freeze(freeze_id="FZ-3", status="ACTIVE", ends_at=minute(20), **facts)
+            session.add(live)
+            await session.flush()
+            request = {"type": "REQUEST_FREEZE", "account_id": "NB-0009", "amount": 30_000, "basis": "XX-C1"}
+            result = {"status": "ACCEPTED", "freeze_id": "FZ-3", "kind": "PERMANENT", "renewed": True}
+            renewal = Action(type="REQUEST_FREEZE", bank="NEON", case_id=case.id, request=request, result=result)
+            renewal.finished_at = minute(15)
+            await apply_result(session, run, renewal)
+            assert (live.kind, live.ends_at, live.status) == ("PERMANENT", None, "ACTIVE")
+            await session.rollback()
+
+    play(scenario)
 
 
 def test_a_silent_bank_gets_the_freeze_request_until_it_works_and_never_twice(quick):

@@ -38,6 +38,8 @@ class Pace:
 # One city minute is 9 seconds in judging, so urgent reading must take less than one.
 URGENT = Pace(patience=4, deadline=30)
 CAREFUL = Pace(patience=10, deadline=50)
+# For work that no decision waits for. It must not hold up the rest of a case for long.
+BRIEF = Pace(patience=4, deadline=12)
 OFFLINE = Pace(patience=90, deadline=300)
 
 

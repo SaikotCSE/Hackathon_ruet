@@ -2,10 +2,13 @@
 
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
-from app.city.client import CityClient, CityError, DidNotHappen, OutcomeUnknown
+from app.city.client import TRANSFERS_PER_PAGE, CityClient, CityError, DidNotHappen, OutcomeUnknown
 from app.engine.trace import CASH, Payment
+
+# More than the busiest account of the practice cases ever needs. It only keeps a mistake from reading forever.
+_MAX_PAGES = 10
 
 BANK_OF_PREFIX = {"BC": "BCB", "DW": "DOEL", "NB": "NEON", "OH": "OHB", "SK": "SKY"}
 
@@ -61,6 +64,8 @@ class Records:
         self._transfers: dict[str, Payment] = {}
         self._accounts: dict[str, tuple[float, AccountRecord]] = {}
         self._payments: dict[str, tuple[float, tuple[Payment, ...]]] = {}
+        # Everything we have read about an account so far, by payment id, without a gap since the oldest.
+        self._history: dict[str, dict[str, Payment]] = {}
 
     def forget(self, account_id: str) -> None:
         """Something happened on this account, so the next look must be a new one."""
@@ -107,10 +112,25 @@ class Records:
         remembered = self._payments.get(account_id)
         if remembered and not fresh and time.monotonic() - remembered[0] < self._max_age:
             return remembered[1]
-        rows = await self._city.account_transfers(self._run, account_id)
-        payments = tuple(sorted((_payment_from(account_id, row) for row in rows), key=lambda p: (p.at, p.ref)))
+        unread = await self._unread(account_id)
+        history = self._history[account_id] = self._history.get(account_id, {}) | unread
+        payments = tuple(sorted(history.values(), key=lambda p: (p.at, p.ref)))
         self._payments[account_id] = (time.monotonic(), payments)
         return payments
+
+    async def _unread(self, account_id: str) -> dict[str, Payment]:
+        """The newest payments, page after page, back to those that we have read before or to the very first one."""
+        known, found, until = self._history.get(account_id, {}), {}, None
+        for _ in range(_MAX_PAGES):
+            rows = await self._city.account_transfers(self._run, account_id, until)
+            page = {row["ref"]: _payment_from(account_id, row) for row in rows}
+            nothing_new = page.keys() <= found.keys()
+            found |= page
+            if len(rows) < TRANSFERS_PER_PAGE or nothing_new or page.keys() & known.keys():
+                break
+            # One second more, so that no other payment of the same moment is left out.
+            until = min(payment.at for payment in page.values()) + timedelta(seconds=1)
+        return found
 
 
 def _account_from(found: dict) -> AccountRecord:

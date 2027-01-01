@@ -126,14 +126,9 @@ async def _freeze_answer(session: AsyncSession, run: Run, action: Action, result
         select(Freeze).where(Freeze.session_id == run.session_id, Freeze.freeze_id == result["freeze_id"])
     )
     if freeze is not None:
-        freeze.ends_at, freeze.status = ends_at, "ACTIVE"
-        _bank_says(
-            session,
-            run,
-            action,
-            f"{action.bank} extended the freeze on {account_id}",
-            f"It now ends at {ends_at:%H:%M}.",
-        )
+        freeze.kind, freeze.ends_at, freeze.status = result["kind"], ends_at, "ACTIVE"
+        until = f"It now ends at {ends_at:%H:%M}." if ends_at else "It is permanent now."
+        _bank_says(session, run, action, f"{action.bank} extended the freeze on {account_id}", until)
         return
     session.add(
         Freeze(
@@ -156,11 +151,14 @@ async def _freeze_answer(session: AsyncSession, run: Run, action: Action, result
 
 
 async def _how_long_it_lasts(session: AsyncSession, run: Run, bank: str, basis: str) -> timedelta:
-    """The document's promise, or less if the bank ended such a freeze sooner before. The API outranks documents."""
+    """The document's promise, or less if the bank ended such a freeze sooner before. The API outranks documents.
+
+    Nobody knows when a freeze from an earlier shift was placed, so its end teaches nothing.
+    """
     rule = run.rules_of(bank).freeze_rule(basis)
     promised = timedelta(minutes=rule.lasts_minutes if rule and rule.lasts_minutes else 30)
     lapsed = select(func.min(Freeze.ended_at - Freeze.placed_at)).where(
-        Freeze.basis == basis, Freeze.kind == "TEMPORARY", Freeze.status == "LAPSED"
+        Freeze.basis == basis, Freeze.kind == "TEMPORARY", Freeze.status == "LAPSED", ~Freeze.earlier_shift
     )
     seen = await session.scalar(lapsed)
     return min(promised, seen) if seen else promised

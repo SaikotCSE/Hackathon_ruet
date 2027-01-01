@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections import defaultdict
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -10,6 +11,8 @@ import httpx
 # The city allows 10 requests a second for each run.
 _REQUESTS_PER_SECOND = 9
 _READ_ATTEMPTS = 4
+# The most transfers that the city returns at once.
+TRANSFERS_PER_PAGE = 200
 
 
 class CityError(Exception):
@@ -80,8 +83,10 @@ class CityClient:
     async def account(self, run: str, account_id: str) -> dict:
         return await self._read(run, f"/accounts/{account_id}")
 
-    async def account_transfers(self, run: str, account_id: str) -> list[dict]:
-        return (await self._read(run, f"/accounts/{account_id}/transfers"))["transfers"]
+    async def account_transfers(self, run: str, account_id: str, until: datetime | None = None) -> list[dict]:
+        """One page, newest first. `until` asks for the page that ends at this time."""
+        params = {"to": until.isoformat()} if until else {}
+        return (await self._read(run, f"/accounts/{account_id}/transfers", **params))["transfers"]
 
     async def action(self, run: str, action_id: str) -> dict:
         return await self._read(run, f"/actions/{action_id}")
