@@ -51,9 +51,9 @@ export function CasePage() {
         </div>
         <div>
           <Freezes data={data} />
+          <LinkedCases data={data} />
           <Conversation data={data} />
           {data.report_to_bank && <Report text={data.report_to_bank} />}
-          <LinkedCases data={data} />
           {viewer?.role === "officer" && <Corrections data={data} />}
           {data.llm_calls && <ModelCalls calls={data.llm_calls} />}
         </div>

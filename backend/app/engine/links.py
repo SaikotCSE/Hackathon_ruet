@@ -20,23 +20,28 @@ async def other_trails(run: Run, case_id: int) -> dict[int, set[str]]:
 async def link_cases(file: CaseFile) -> None:
     """Record a link on both cases, once, when their trails share an account."""
     trail = set(file.case.facts.get("trail", []))
-    linked = {int(other): shared for other, shared in file.case.facts.get("linked", {}).items()}
+    linked = file.case.facts.get("linked", {})
     for other_id, other_trail in (await other_trails(file.run, file.case.id)).items():
         shared = sorted(trail & other_trail)
-        if not shared or other_id in linked:
-            continue
-        linked[other_id] = shared
-        async with file.run.services.db.transaction() as session:
-            other = await session.get_one(Case, other_id, with_for_update=True)
-            other.facts = {**other.facts, "linked": {**other.facts.get("linked", {}), str(file.case.id): shared}}
-            for one, two in ((file.case, other), (other, file.case)):
-                add_step(
-                    session,
-                    file.run,
-                    StepKind.LINK,
-                    f"Linked with case {two.city_case_id}",
-                    f"Money from both thefts reached {', '.join(shared)}.",
-                    case_id=one.id,
-                    evidence=shared,
-                )
-        await file.remember(linked={str(key): value for key, value in linked.items()})
+        if shared and str(other_id) not in linked:
+            await _link(file.run, file.case.id, other_id, shared)
+
+
+async def _link(run: Run, case_id: int, other_id: int, shared: list[str]) -> None:
+    async with run.services.db.transaction() as session:
+        # Both cases can find the link at the same moment. The locks make the second one wait and see the first.
+        pair = select(Case).where(Case.id.in_((case_id, other_id))).order_by(Case.id).with_for_update()
+        one, two = await session.scalars(pair)
+        if str(two.id) in one.facts.get("linked", {}):
+            return
+        for case, other in ((one, two), (two, one)):
+            case.facts = {**case.facts, "linked": {**case.facts.get("linked", {}), str(other.id): shared}}
+            add_step(
+                session,
+                run,
+                StepKind.LINK,
+                f"Linked with case {other.city_case_id}",
+                f"Money from both thefts reached {', '.join(shared)}.",
+                case_id=case.id,
+                evidence=shared,
+            )

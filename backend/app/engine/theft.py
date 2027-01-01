@@ -19,7 +19,7 @@ from app.engine.reading import Story, read_answer, read_file
 from app.engine.search import Found, claimed_ids, claimed_total, match_payments
 from app.engine.signs import AccountCheck, Nature, check_account, earlier_dealings
 from app.engine.tables import CaseKind, Correction, Freeze, Statement
-from app.engine.timeline import StepKind, taka
+from app.engine.timeline import StepKind, counted, taka
 from app.engine.trace import SMALL_PAYMENT, Payment, Trace, follow
 from app.engine.writing import second_opinion
 from app.llm.recorder import Subject
@@ -576,7 +576,7 @@ class TheftCase:
         elif loose >= SMALL_PAYMENT:
             urgent = f"{taka(loose)} of stolen money can still move."
         elif temporary:
-            urgent = f"{len(temporary)} freeze(s) will end unless they are confirmed."
+            urgent = f"{counted(len(temporary), 'freeze')} will end unless confirmed."
         else:
             urgent = None
         doubts = [found.unsure, *(result.unsure for result in assessments.values())]

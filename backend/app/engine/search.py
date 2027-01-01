@@ -7,7 +7,7 @@ from itertools import combinations
 
 from app.engine.reading import TRANSFER_ID, find_ids, largest_amount
 from app.engine.signs import earlier_dealings
-from app.engine.timeline import taka
+from app.engine.timeline import counted, taka
 from app.engine.trace import CASH, SMALL_PAYMENT, Payment
 
 _RECENT = timedelta(hours=48)
@@ -77,9 +77,10 @@ def _add_unnamed(named: list[Payment], strangers: list[Payment], total: int | No
         more = tuple(close[: count - len(named)])
     if more:
         found.payments = sorted([*named, *more], key=lambda p: p.at)
+        together = taka(known + sum(p.amount for p in more))
         found.how = (
-            f"The caller named {len(named)} payment(s). We found {len(more)} more on the same account within the hour, "
-            f"to people they had never paid before. Together they make {taka(known + sum(p.amount for p in more))}."
+            f"The caller named {counted(len(named), 'payment')}. We found {len(more)} more on the same account "
+            f"within the hour, to people they had never paid before. Together they make {together}."
         )
     elif total and total != known:
         found.unsure = f"The caller said {taka(total)}, but the records show {taka(known)}. We follow the records."

@@ -17,7 +17,7 @@ from app.engine.lessons import find_lessons, release_features
 from app.engine.money import plan_release
 from app.engine.signs import earlier_dealings, usual_month
 from app.engine.tables import Case, CaseKind, Correction, Freeze
-from app.engine.timeline import StepKind, add_step, taka
+from app.engine.timeline import StepKind, add_step, counted, taka
 from app.engine.trace import CASH, Payment
 from app.engine.writing import Match, compare_story
 from app.llm.recorder import Subject
@@ -209,7 +209,7 @@ class ReleaseCase:
         ]
         if regular:
             facts.append(
-                f"The same sender paid this account similar amounts in {len(months)} earlier month(s): "
+                f"The same sender paid this account similar amounts in {counted(len(months), 'earlier month')}: "
                 + ", ".join(f"{taka(p.amount)} on {p.at:%d %B}" for p in earlier[-4:])
                 + "."
             )

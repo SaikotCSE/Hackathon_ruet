@@ -23,13 +23,16 @@ const KINDS: Record<string, [label: string, tone: string]> = {
   closed: ["Closed", "decision"],
 };
 
-/** The checklist is already at the top of the page, so the timeline only repeats it on request. */
+/** The checklist and the report have their own place on the page, so the timeline only repeats them on request. */
+const ON_REQUEST: Record<string, string> = { decision: "Show the reasons", closed: "Show the report" };
+
 function Detail({ step }: { step: Step }) {
   if (!step.detail) return null;
-  if (step.kind !== "decision" || !step.detail.includes("\n")) return <p className="pre">{step.detail}</p>;
+  const summary = ON_REQUEST[step.kind];
+  if (!summary || !step.detail.includes("\n")) return <p className="pre">{step.detail}</p>;
   return (
     <details>
-      <summary>Show the reasons</summary>
+      <summary>{summary}</summary>
       <p className="pre">{step.detail}</p>
     </details>
   );

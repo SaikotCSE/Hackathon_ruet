@@ -10,7 +10,7 @@ from datetime import timedelta
 from enum import StrEnum
 
 from app.city.records import AccountRecord
-from app.engine.timeline import taka
+from app.engine.timeline import counted, taka
 from app.engine.trace import CASH, SMALL_PAYMENT, Payment
 
 _TONIGHT = timedelta(hours=24)
@@ -73,7 +73,7 @@ def check_account(
         *_identity_signs(account, first, phones_in_trail or {}),
     ]
     if also_named_in:
-        text = f"Money from {also_named_in} other reported theft(s) tonight also reached this account."
+        text = f"Money from {counted(also_named_in, 'other reported theft')} tonight also reached this account."
         signs.append(Sign("named_before", Weight.STRONG, text, (account.id,)))
     business = _ordinary_business(account, payments, arrivals)
     if business:

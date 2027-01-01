@@ -8,7 +8,7 @@ from enum import StrEnum
 
 from app.engine.reading import Story
 from app.engine.signs import AccountCheck, Nature
-from app.engine.timeline import taka
+from app.engine.timeline import counted, taka
 from app.engine.trace import Payment
 
 AGAINST_A_CORRECTION = "We decided against an officer's correction of a similar case, so please look at this one."
@@ -171,8 +171,8 @@ def _no_contradiction(payment: Payment, receiver: AccountCheck, dealings: list[P
         first = min(dealings, key=lambda p: p.at)
         memos = ", ".join(f"“{p.memo}”" for p in dealings if p.memo)
         text = (
-            f"The two accounts had already dealt with each other {len(dealings)} time(s) since {first.at:%d %B}"
-            f"{f', with notes such as {memos}' if memos else ''}."
+            f"The two accounts had already dealt with each other {counted(len(dealings), 'time')} "
+            f"since {first.at:%d %B}{f', with notes such as {memos}' if memos else ''}."
         )
         return Condition(name, False, text, tuple(p.ref for p in dealings[-4:]))
     if receiver.nature == Nature.ORDINARY:

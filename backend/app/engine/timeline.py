@@ -63,3 +63,7 @@ def add_step(
 
 def taka(amount: int) -> str:
     return f"{amount:,} Tk"
+
+
+def counted(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"

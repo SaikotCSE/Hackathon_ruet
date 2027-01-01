@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.city.tables import Event
 from app.engine.run import Run
 from app.engine.tables import Freeze, RuleChange
-from app.engine.timeline import StepKind, add_step
+from app.engine.timeline import StepKind, add_step, counted
 from app.llm.gemini import Prompt
 from app.llm.recorder import Subject
 from app.llm.router import URGENT
@@ -94,7 +94,7 @@ async def apply_rule_change(run: Run, event: Event) -> None:
         title = f"{payload['bank']} replaced {withdrawn} with {document['id']}"
         what = changed.summary if changed else "No model could read it, so we keep the old conditions for now."
         for case_id in {None, *rows}:
-            here = f" {len(under_review)} freeze(s) must be confirmed again." if case_id else ""
+            here = f" {counted(len(under_review), 'freeze')} must be confirmed again." if case_id else ""
             add_step(
                 session,
                 run,

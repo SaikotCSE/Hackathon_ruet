@@ -318,7 +318,7 @@ def test_victims_whose_money_reached_the_same_account_are_linked(quick):
         assert one.facts["linked"] == {str(two.id): [MULE]}
         assert two.facts["linked"] == {str(one.id): [MULE]}
         links = [step for step in await rows(db, city, Step) if step.kind == StepKind.LINK]
-        assert {step.case_id for step in links} == {one.id, two.id}
+        assert sorted(step.case_id for step in links) == [one.id, two.id]
 
     play(scenario, payments=(THEFT, other_theft))
 
