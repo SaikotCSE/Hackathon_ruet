@@ -1,0 +1,272 @@
+{
+  "documents": [
+    {
+      "id": "BC-M04",
+      "issuer": "BCB",
+      "title": "Fraud Desk Manual, 4th edition",
+      "is_circular": false,
+      "effective": "2026-03-01",
+      "replaces": "BC-M03",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "approval",
+            "above": 100000
+          }
+        ],
+        "one_request_per_account": true
+      },
+      "release_needs": [
+        "account_check",
+        "trace"
+      ],
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 20000,
+          "largest_payment": 10000
+        },
+        {
+          "account_type": "SALARY",
+          "monthly_received": 70000,
+          "largest_payment": 50000
+        },
+        {
+          "account_type": "PERSONAL",
+          "monthly_received": 70000,
+          "largest_payment": 50000
+        }
+      ]
+    },
+    {
+      "id": "DW-M02",
+      "issuer": "DOEL",
+      "title": "ফ্রড ডেস্ক ও এজেন্ট হ্যান্ডবুক",
+      "is_circular": false,
+      "effective": "2026-05-01",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          }
+        ],
+        "max_per_request": 30000
+      },
+      "release_needs": [
+        "account_check",
+        "statement"
+      ],
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 15000,
+          "largest_payment": 8000
+        },
+        {
+          "account_type": "SALARY",
+          "monthly_received": 60000,
+          "largest_payment": 45000
+        },
+        {
+          "account_type": "PERSONAL",
+          "monthly_received": 70000,
+          "largest_payment": 45000
+        },
+        {
+          "account_type": "AGENT",
+          "monthly_received": 65000,
+          "largest_payment": 9000
+        }
+      ]
+    },
+    {
+      "id": "DW-C11",
+      "issuer": "DOEL",
+      "title": "Circular 11: Freeze limit raised / ফ্রিজের সীমা বাড়ল",
+      "is_circular": true,
+      "effective": "2026-10-01",
+      "overrides_freeze_rule_of": "DW-M02",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          }
+        ],
+        "max_per_request": 50000
+      }
+    },
+    {
+      "id": "NB-M03",
+      "issuer": "NEON",
+      "title": "Customer Protection Manual, 3rd edition",
+      "is_circular": false,
+      "effective": "2026-02-01",
+      "replaces": "NB-M02",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "police_report",
+            "above": 25000
+          }
+        ]
+      },
+      "release_needs": [
+        "account_check",
+        "statement"
+      ],
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 20000,
+          "largest_payment": 7500
+        },
+        {
+          "account_type": "SALARY",
+          "monthly_received": 80000,
+          "largest_payment": 45000
+        },
+        {
+          "account_type": "PERSONAL",
+          "monthly_received": 60000,
+          "largest_payment": 45000
+        }
+      ]
+    },
+    {
+      "id": "NB-C14",
+      "issuer": "NEON",
+      "title": "Circular 14: Temporary freezes / অস্থায়ী ফ্রিজ",
+      "is_circular": true,
+      "effective": "2026-12-01",
+      "replaces": "NB-C09",
+      "freeze": {
+        "lasts_minutes": 30,
+        "needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "statement"
+          }
+        ],
+        "confirm_needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "police_report",
+            "above": 25000
+          }
+        ],
+        "renewable": true
+      }
+    },
+    {
+      "id": "NB-C16",
+      "issuer": "NEON",
+      "title": "Circular 16: Semester fees",
+      "is_circular": true,
+      "effective": "2026-12-10",
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 60000,
+          "until": "2027-01-31"
+        }
+      ]
+    },
+    {
+      "id": "OH-M05",
+      "issuer": "OHB",
+      "title": "Fraud Response Manual / জালিয়াতি প্রতিরোধ নির্দেশিকা",
+      "is_circular": false,
+      "effective": "2025-11-01",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "account_check"
+          }
+        ]
+      },
+      "release_needs": [
+        "account_check",
+        "trace"
+      ],
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 15000,
+          "largest_payment": 7000
+        },
+        {
+          "account_type": "SALARY",
+          "monthly_received": 60000,
+          "largest_payment": 50000
+        },
+        {
+          "account_type": "PERSONAL",
+          "monthly_received": 60000,
+          "largest_payment": 45000
+        }
+      ]
+    },
+    {
+      "id": "OH-C07",
+      "issuer": "OHB",
+      "title": "সার্কুলার ৭: রাতের অনুরোধ",
+      "is_circular": true,
+      "effective": "2026-10-01",
+      "night_desk": {
+        "starts": "23:30:00",
+        "ends": "06:00:00"
+      }
+    },
+    {
+      "id": "SK-M01",
+      "issuer": "SKY",
+      "title": "Partner Guide to Fraud Requests",
+      "is_circular": false,
+      "effective": "2026-06-01",
+      "freeze": {
+        "needs": [
+          {
+            "evidence": "trace"
+          },
+          {
+            "evidence": "statement"
+          }
+        ]
+      },
+      "release_needs": [
+        "account_check",
+        "statement"
+      ],
+      "ordinary_activity": [
+        {
+          "account_type": "STUDENT",
+          "monthly_received": 15000,
+          "largest_payment": 7000
+        },
+        {
+          "account_type": "SALARY",
+          "monthly_received": 60000,
+          "largest_payment": 50000
+        },
+        {
+          "account_type": "PERSONAL",
+          "monthly_received": 85000,
+          "largest_payment": 45000
+        }
+      ]
+    }
+  ]
+}

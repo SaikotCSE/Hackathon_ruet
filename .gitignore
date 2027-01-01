@@ -1,0 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Problem statement (organizers' material, not ours to publish)
+Hackathon_Ruet.*
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Local data and logs
+*.log
+/var/
+.vscode/
+.idea/
+.DS_Store
