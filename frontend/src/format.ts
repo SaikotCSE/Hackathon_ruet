@@ -9,7 +9,7 @@ const long = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const number = new Intl.NumberFormat("en-IN");
+const number = new Intl.NumberFormat("en-US");
 
 export const shortTime = (at: string) => clock.format(new Date(at));
 export const longTime = (at: string) => long.format(new Date(at));

@@ -46,6 +46,29 @@ def documents_in_force(bank_id: str, on: date, withdrawn: frozenset[str] = froze
     return [doc for doc in official if doc.id not in replaced]
 
 
+def documents_for_answers(
+    bank_id: str, on: date, withdrawn: frozenset[str] = frozenset(), added: list[LibraryDocument] | None = None
+) -> list[LibraryDocument]:
+    """What customers may hear about: also what was announced and hasn't started, because they ask about the future."""
+    in_force = documents_in_force(bank_id, on, withdrawn)
+    announced = [doc for doc in library() if doc.issuer == bank_id and doc.issued <= on < doc.effective]
+    return [*(added or []), *in_force, *announced]
+
+
+def document_from_event(document: dict, withdrawn: str) -> LibraryDocument:
+    """A document that a bank sent during a run."""
+    return LibraryDocument(
+        id=document["id"],
+        issuer=document["issuer"],
+        title=document["title"],
+        issued=document["issued"][:10],
+        effective=document["effective"][:10],
+        replaces=withdrawn,
+        is_pdf=document["body"] is None,
+        text=document["body"] or "This document arrived as a PDF.",
+    )
+
+
 def rule_from_change(document: dict, withdrawn: str, old: RuleDocument | None, freeze: FreezeRule | None):
     """The new document takes the old one's place. Without a readable new rule, the old conditions stay."""
     base = old or RuleDocument(

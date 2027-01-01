@@ -268,6 +268,9 @@ the server sends.
 | Any other bank | The same "not found" as for a case that doesn't exist | Everything | Even the existence of a case is information |
 | The administrator | Every step, failure and cost | Customers' names and words | Running the service doesn't need them |
 
+When two cases are linked, a bank learns only the other case's number, bank and outcome, and the account they share. That
+is enough to see a pattern, and nothing about the other victim.
+
 A bank that waits for approval or is suspended gets nothing from any route. Its customers are still helped, because
 suspension closes the portal and not the service. Role, bank and approval are read from the database on each request, so
 a suspension works at once.

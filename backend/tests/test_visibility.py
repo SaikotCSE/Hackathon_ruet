@@ -137,3 +137,10 @@ def test_the_money_map_shows_a_bank_only_the_payments_that_touched_it():
     assert next(node for node in drawing["accounts"] if node["bank"] == "NEON")["frozen"] is None
     everyone_else = eyes_of(viewer("NEON"), CASE, Place.MONEY_BANK).money_map(CASE, [FREEZE])
     assert [line["ref"] for line in everyone_else["payments"]] == ["TX-2"]
+
+
+def test_a_bank_reads_in_one_sentence_what_reached_it_and_what_is_left():
+    neon = eyes_of(viewer("NEON"), CASE, Place.MONEY_BANK)
+    assert neon.summary(CASE, [FREEZE]) == "30,000 Tk of stolen money reached your bank. 30,000 Tk is frozen."
+    doel = eyes_of(viewer("DOEL"), CASE, Place.MONEY_BANK)
+    assert doel.summary(CASE, [FREEZE]) == "30,000 Tk of stolen money reached your bank and moved on again."

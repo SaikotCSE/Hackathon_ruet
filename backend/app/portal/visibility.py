@@ -143,9 +143,12 @@ class Eyes:
     def summary(self, case: Case, freezes: list[Freeze]) -> str:
         if self.place != Place.MONEY_BANK:
             return self.read(case.summary)
-        ours = [a for a in _accounts_on_trail(case).values() if a["bank"] == self.bank]
+        hops = (case.facts.get("trace") or {}).get("hops", [])
+        arrived = sum(h["stolen"] for h in hops if h["to_bank"] == self.bank != h["from_bank"])
         frozen = sum(f.amount for f in freezes if f.bank == self.bank and f.status in LIVE)
-        arrived = sum(account["arrived"] for account in ours)
+        still_here = sum(a["remaining"] for a in _accounts_on_trail(case).values() if a["bank"] == self.bank)
+        if not frozen and not still_here:
+            return f"{taka(arrived)} of stolen money reached your bank and moved on again."
         return f"{taka(arrived)} of stolen money reached your bank. {taka(frozen)} is frozen."
 
     def urgent(self, case: Case, freezes: list[Freeze]) -> str | None:

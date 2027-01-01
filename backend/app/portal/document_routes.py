@@ -9,7 +9,7 @@ from app.city.tables import RunSession
 from app.engine.rule_changes import rules_with_changes
 from app.engine.tables import RuleChange
 from app.portal.access import Db, Officer
-from app.rules.book import CITY_OFFICE, LibraryDocument, documents_in_force, library
+from app.rules.book import CITY_OFFICE, LibraryDocument, document_from_event, documents_in_force, library
 from app.rules.model import Evidence, FreezeRule, Requirement, RuleDocument
 
 router = APIRouter(prefix="/api/bank/documents", tags=["documents"])
@@ -43,7 +43,12 @@ async def list_documents(officer: Officer, db: Db, run: int | None = None) -> li
         if doc.issuer in (officer.bank_id, CITY_OFFICE)
     ]
     rows += [
-        _view(_arrived_mid_run(change), "changed in this run", rule_of.get(change.document["id"])) for change in changes
+        _view(
+            document_from_event(change.document, change.withdrawn),
+            "changed in this run",
+            rule_of.get(change.document["id"]),
+        )
+        for change in changes
     ]
     order = {"changed in this run": 0, "in force": 1, "not in force yet": 2, "replaced": 3}
     return sorted(rows, key=lambda row: (order[row["status"]], not row["used_for"], row["id"]))
@@ -53,20 +58,6 @@ def _status(doc: LibraryDocument, in_force: set[str], today: date) -> str:
     if doc.id in in_force:
         return "in force"
     return "not in force yet" if doc.effective > today else "replaced"
-
-
-def _arrived_mid_run(change: RuleChange) -> LibraryDocument:
-    document = change.document
-    return LibraryDocument(
-        id=document["id"],
-        issuer=document["issuer"],
-        title=document["title"],
-        issued=document["issued"][:10],
-        effective=document["effective"][:10],
-        replaces=change.withdrawn,
-        is_pdf=document["body"] is None,
-        text=document["body"] or "This document arrived as a PDF.",
-    )
 
 
 def _view(doc: LibraryDocument, status: str, rule: RuleDocument | None) -> dict:
