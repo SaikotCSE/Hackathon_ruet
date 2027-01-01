@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from app.engine.tables import Case, Freeze, Step
+from app.city.records import bank_of
+from app.engine.tables import Case, CaseKind, Freeze, Step
 from app.engine.timeline import StepKind, taka
 from app.portal.access import Viewer
 from app.portal.tables import Role
@@ -24,14 +25,21 @@ class Place(StrEnum):
 
     CUSTOMERS_BANK = "customers_bank"
     MONEY_BANK = "money_bank"
+    ASKED_BANK = "asked_bank"
     OPERATOR = "operator"
 
+    @property
+    def sees_a_part(self) -> bool:
+        return self in (Place.MONEY_BANK, Place.ASKED_BANK)
 
-WHY = {
+
+_WHY = {
     Place.CUSTOMERS_BANK: "Your customer reported this, so you see the whole case. Account numbers at other banks are "
     "shortened, because those people are not your customers.",
     Place.MONEY_BANK: "Stolen money reached an account at your bank. You see that account, the freeze and the reasons "
     "for it. The victim's name and words stay with their bank, because you don't need them to check the freeze.",
+    Place.ASKED_BANK: "Somebody asked about an account at your bank. You see what we checked on it and what we "
+    "decided, so that you can warn its owner. Who asked, and their words, stay with their own bank.",
     Place.OPERATOR: "You run the service, so you see every step, failure and cost. Customers' names and words stay "
     "with their bank.",
 }
@@ -43,6 +51,21 @@ def banks_with_money(case: Case, freezes: list[Freeze]) -> set[str]:
     return {account["bank"] for account in trail.values()} | {freeze.bank for freeze in freezes}
 
 
+def bank_asked_about(case: Case) -> str | None:
+    """The bank of the account that a caller wanted to hear about, when it isn't their own account."""
+    accounts = case.facts.get("accounts", []) if case.kind == CaseKind.ACCESS else []
+    return bank_of(accounts[0]) if accounts else None
+
+
+def why_visible(place: Place, case: Case) -> str:
+    if place == Place.CUSTOMERS_BANK and bank_asked_about(case) not in (None, case.bank):
+        return (
+            "Your customer asked about an account at another bank. You see their words and our decision. What we "
+            "checked on that account is shown only to its own bank."
+        )
+    return _WHY[place]
+
+
 def place_of(viewer: Viewer, case: Case, freezes: list[Freeze]) -> Place | None:
     """None means that the viewer gets the same answer as for a case that doesn't exist."""
     if viewer.role == Role.ADMIN:
@@ -51,12 +74,14 @@ def place_of(viewer: Viewer, case: Case, freezes: list[Freeze]) -> Place | None:
         return Place.CUSTOMERS_BANK
     if viewer.bank_id in banks_with_money(case, freezes):
         return Place.MONEY_BANK
+    if viewer.bank_id == bank_asked_about(case):
+        return Place.ASKED_BANK
     return None
 
 
 def eyes_of(viewer: Viewer, case: Case, place: Place) -> "Eyes":
     behind = payments_behind(case, viewer.bank_id) if place == Place.MONEY_BANK else frozenset()
-    return Eyes(place, viewer.bank_id, behind)
+    return Eyes(place, viewer.bank_id, behind, bank_asked_about(case))
 
 
 def payments_behind(case: Case, bank: str | None) -> frozenset[str]:
@@ -76,6 +101,7 @@ class Eyes:
     bank: str | None
     # For a bank that holds the money: the reported payments whose money reached it.
     payments: frozenset[str] = frozenset()
+    asked_bank: str | None = None
 
     def owns(self, bank: str | None) -> bool:
         return self.place == Place.OPERATOR or bank == self.bank
@@ -96,15 +122,17 @@ class Eyes:
     def step(self, step: Step) -> dict | None:
         """One timeline entry, or None when it isn't this viewer's business."""
         detail, evidence = step.detail, step.evidence
-        if self.place == Place.MONEY_BANK:
-            about_us = step.about_bank == self.bank
-            about_our_payment = step.kind == StepKind.DECISION and not self.payments.isdisjoint(step.evidence)
-            if step.private or not (about_us or about_our_payment or step.kind == StepKind.CLOSED):
+        if self.place.sees_a_part:
+            about_us = step.about_bank == self.bank or step.kind == StepKind.CLOSED
+            our_decision = self.place == Place.ASKED_BANK or not self.payments.isdisjoint(step.evidence)
+            if step.private or not (about_us or (step.kind == StepKind.DECISION and our_decision)):
                 return None
             if step.kind == StepKind.CLOSED:
                 detail, evidence = "", []
         elif step.private and self.place != Place.CUSTOMERS_BANK:
             detail = _HIDDEN
+        elif step.kind == StepKind.CHECK and self.asked_bank == step.about_bank and not self.owns(self.asked_bank):
+            detail, evidence = "Only the bank of that account can read this.", []
         if step.kind == StepKind.LESSON and not self.owns(step.about_bank):
             detail = "The correction was written by another bank."
         return {
@@ -120,7 +148,7 @@ class Eyes:
         }
 
     def freezes(self, freezes: list[Freeze]) -> list[dict]:
-        seen = freezes if self.place != Place.MONEY_BANK else [f for f in freezes if f.bank == self.bank]
+        seen = [f for f in freezes if f.bank == self.bank] if self.place.sees_a_part else freezes
         return [
             {
                 "freeze_id": freeze.freeze_id,
@@ -141,6 +169,8 @@ class Eyes:
         ]
 
     def summary(self, case: Case, freezes: list[Freeze]) -> str:
+        if self.place == Place.ASKED_BANK:
+            return "Somebody asked for details of an account at your bank."
         if self.place != Place.MONEY_BANK:
             return self.read(case.summary)
         hops = (case.facts.get("trace") or {}).get("hops", [])

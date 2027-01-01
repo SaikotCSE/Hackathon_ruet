@@ -95,6 +95,16 @@ def test_a_bank_that_misses_proof_gets_all_we_have_once_and_never_the_same_reque
     assert (result.actions, len(result.blocked)) == ([], 1)
 
 
+def test_a_report_that_a_bank_asks_for_is_sent_when_it_arrives():
+    """Also when we read its rule differently, as with a document that changed during the run."""
+    first = plan("DW-0009", 40_000).actions[0].request
+    refused = sent(first, {"status": "REJECTED", "reason": "POLICE_REPORT_REQUIRED"})
+    assert Evidence.POLICE_REPORT in plan("DW-0009", 40_000, actions=[refused]).missing
+    with_report = Proof(statement=("ST-1",), police_report=("F-1",))
+    second = plan("DW-0009", 40_000, actions=[refused], proof=with_report).actions[0].request
+    assert "F-1" in second["evidence"]
+
+
 def test_a_bank_that_hides_balances_is_asked_for_less_when_there_is_too_little():
     refusal, actions, amounts = {"status": "REJECTED", "reason": "INSUFFICIENT_BALANCE"}, [], []
     for _ in range(3):

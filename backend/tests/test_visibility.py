@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from app.engine.tables import Case, Freeze, Step
+from app.engine.tables import Case, CaseKind, Freeze, Step
 from app.engine.timeline import StepKind
 from app.portal.access import Viewer
-from app.portal.visibility import Place, eyes_of, place_of
+from app.portal.visibility import Place, eyes_of, place_of, why_visible
 from tests.people import MULE, SECOND_MULE, VICTIM, minute
 
 WORDS = "My money is gone, please help me"
@@ -144,3 +144,27 @@ def test_a_bank_reads_in_one_sentence_what_reached_it_and_what_is_left():
     assert neon.summary(CASE, [FREEZE]) == "30,000 Tk of stolen money reached your bank. 30,000 Tk is frozen."
     doel = eyes_of(viewer("DOEL"), CASE, Place.MONEY_BANK)
     assert doel.summary(CASE, [FREEZE]) == "30,000 Tk of stolen money reached your bank and moved on again."
+
+
+def test_a_question_about_an_account_at_another_bank_shows_each_bank_only_its_own_side():
+    case = Case(
+        kind=CaseKind.ACCESS, bank="BCB", facts={"accounts": [MULE]}, summary="They ask about a wife's account."
+    )
+    steps = [
+        step(StepKind.MESSAGE, "Opened a case", WORDS, private=True),
+        step(StepKind.CHECK, f"Checked {MULE} for signs of theft", "TX-5 (4,000 Tk at 22:10)", ["TX-5"], "DOEL"),
+        step(StepKind.DECISION, "Decided to share nothing about the account", "No code."),
+    ]
+
+    def shown_to(bank):
+        place = place_of(viewer(bank), case, [])
+        return place, json.dumps([eyes_of(viewer(bank), case, place).step(one) for one in steps], default=str)
+
+    place, callers_bank = shown_to("BCB")
+    assert (place, WORDS in callers_bank) == (Place.CUSTOMERS_BANK, True)
+    assert "4,000" not in callers_bank and "TX-5" not in callers_bank
+    place, accounts_bank = shown_to("DOEL")
+    assert (place, WORDS in accounts_bank) == (Place.ASKED_BANK, False)
+    assert "4,000" in accounts_bank and "share nothing" in accounts_bank
+    assert place_of(viewer("NEON"), case, []) is None
+    assert why_visible(Place.CUSTOMERS_BANK, case) != why_visible(Place.CUSTOMERS_BANK, CASE)

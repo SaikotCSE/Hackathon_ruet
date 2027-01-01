@@ -58,6 +58,7 @@ function CaseLine({ row }: { row: CaseRow }) {
         <span>{kindOf(row.kind)}</span>
         <OutcomeBadge outcome={row.outcome} />
         {row.place === "money_bank" && <Badge tone="info">Money reached your bank</Badge>}
+        {row.place === "asked_bank" && <Badge tone="info">About an account at your bank</Badge>}
         {row.linked > 0 && <Badge tone="info">Linked with {row.linked} more</Badge>}
         <span className="spacer" />
         <span className="muted small">

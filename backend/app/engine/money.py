@@ -139,13 +139,16 @@ def _request_freeze(
         reason = (refused[-1].result or {}).get("reason") if refused else "one was accepted before"
         plan.blocked.append(f"{account.bank} takes one freeze request per account in a case ({reason}).")
         return
+    if _refusals(requests, "POLICE_REPORT_REQUIRED") and not proof.police_report:
+        plan.missing.add(Evidence.POLICE_REPORT)
     if choice.missing:
         _get_missing(choice.missing, choice.basis, account.id, account.bank, amount, trace_ids, actions, plan)
         return
     limit = choice.rule.max_per_request
     part = min(amount, limit) if limit else amount
     # A bank knows its rules better than we do. After such a refusal we send all the proof we have, or ask for less.
-    needed = have if _refusals(requests, "EVIDENCE_MISSING") else choice.rule.proof_for(part)
+    wants_more = _refusals(requests, "EVIDENCE_MISSING") + _refusals(requests, "POLICE_REPORT_REQUIRED")
+    needed = have if wants_more else choice.rule.proof_for(part)
     part //= 2 ** _refusals(requests, "OVER_LIMIT")
     evidence = [ref for kind in Evidence if kind in needed for ref in evidence_by_kind[kind]]
     channel = rules.channel(now)

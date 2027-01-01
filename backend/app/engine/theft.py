@@ -503,6 +503,9 @@ class TheftCase:
                 self.run.now,
             )
             plans[account_id] = plan
+            if Evidence.POLICE_REPORT in plan.missing:
+                # A rule that changed, or a refusal, can ask for what no rule asked for at the beginning.
+                await self._ask("POLICE_REPORT")
             for planned in plan.actions:
                 await self.sender.send(self.case, planned)
             for reason in plan.blocked:

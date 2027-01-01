@@ -93,8 +93,19 @@ count, because whoever swapped it gets the code and knows the payments they made
 balance and the latest payments, and our own record keeps only dots in their place. Everyone else hears nothing, and the
 bank is asked to call the owner.
 
+**Files are claims too.** Receipts, bank messages and police reports come as PDFs, and some are scans. Gemini reads each
+file once, and code compares the payment ids and amounts with the bank's records. A receipt can find a payment that the
+caller couldn't name. A police report counts only if its payment and amount are right, also when it came unasked with
+the first message. A file that disagrees with the records is marked on the case, and the records win.
+
 A case with a live freeze stays open until six city minutes before the run ends. A rule can change at any time, and a
-closed case could no longer confirm its freeze under the new rule.
+closed case could no longer confirm its freeze under the new rule. A release can still be sent until two minutes before
+the end, because an honest owner shouldn't wait for the next shift.
+
+**A closed case can't act any more.** When we had found nothing to act on and the customer writes again with a new
+payment id, amount or file, they get a new case. The same is true when a relative wrote first and the owner follows. A
+message without anything new is added to the closed case. A case that a relative began belongs to the victim's bank as
+soon as we know which one that is.
 
 ## 3. How a theft is decided
 
@@ -125,7 +136,13 @@ The warning signs are in [`signs.py`](../backend/app/engine/signs.py):
 | Another theft reported tonight also leads here | It shares a phone number with another account in the trail |
 
 A shop or agent whose takings fit its past months is the opposite of a sign. The trail ends there, and its money is
-never frozen, as City Notice 3 asks.
+never frozen, as City Notice 3 asks. The same holds for a student's account at Neon in the fee season, if the money goes
+on to a university or college (Circular 16).
+
+Every manual also has a table of usual sums for each type of account, and calls it a guide and no proof. We compare an
+account with its *own* past instead. Of 14 accounts that took stolen money in the practice cases, 8 stood out only that
+way, and 7 of those sums were within the tables. The table decides only for an account without a past: there, a usual
+sum is a weak sign.
 
 **Waiting and refusing are not the same risk.** Stolen money was cashed out within 6 to 51 city minutes in the practice
 cases, so a freeze can't wait for answers. A refusal can, so people are always heard before we turn them down.
@@ -144,7 +161,11 @@ bank's own documents count, a newer one replaces an older one, and a circular be
 | Doel Wallet | A trace | 50,000 Tk per request, so larger sums are split |
 | Neon Bank | Up to 25,000 Tk a trace. Above that a trace and a statement for a temporary freeze, then a police report | We renew the temporary freeze early while the report is on its way |
 | Old Harbour Bank | A trace and an account check | The night desk from 23:30 to 06:00 |
-| Skyline Bank | A trace and a statement | It isn't connected, so owners and onward payments are hidden |
+| Skyline Bank | A trace and a statement | It isn't connected, so owners, balances and onward payments are hidden |
+
+**A refusal teaches us something, and we never send the same request twice.** If a bank misses proof, it gets all the
+proof we have. If it wants a police report, we ask the caller for one. If it holds less than we asked for and doesn't
+show balances, we first take off the everyday payments that we saw, and then ask for half.
 
 If the API and a document disagree, the API wins. Neon's document promises 30 minutes for a temporary freeze, but in
 practice it ended after 20. The service learns the real length from freezes that ended early, and renews after a third
@@ -155,7 +176,8 @@ rule. Our first form asked for the whole rule again. In a test with nine invente
 them wrong, for example by taking a limit that was named only for comparison. Asked for the changes alone, it got all of
 them right. The change counts for that run only. Freezes that the bank puts under review are confirmed again with the
 proof that the new document wants, including an approval if it needs one. If no model answers, we keep the old conditions
-under the new document's name and mark the case as unsure.
+under the new document's name and mark the case as unsure. A temporary freeze is renewed and confirmed under the document
+that took the place of its own.
 
 ## 5. The main design decisions
 
@@ -295,6 +317,7 @@ the server sends.
 |---|---|---|---|
 | The customer's bank | The whole case, in the customer's words | Full account numbers at other banks | It must answer its customer. The others are not its customers |
 | A bank that holds, or held, the money | Its own account, the payments in and out, its freeze, the reasons and the rule | The customer's name, words and account number, and other banks' accounts | It must be able to defend the freeze. It doesn't need to know the victim for that |
+| The bank of an account that a caller asks about | What we checked on that account, and our decision | Who asked, and their words | It should warn its customer. The caller's bank doesn't see what we checked, because that isn't its customer |
 | Any other bank | The same "not found" as for a case that doesn't exist | Everything | Even the existence of a case is information |
 | The administrator | Every step, failure and cost, and our standard replies | Customers' names and words, and answers taken from their own accounts | Running the service doesn't need them |
 

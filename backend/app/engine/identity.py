@@ -100,7 +100,11 @@ class AccessCase:
             else "No unusual payment left it in the last day."
         )
         await self.file.note_once(
-            StepKind.CHECK, f"Checked {account.id} for signs of theft", detail, evidence=[p.ref for p in strange]
+            StepKind.CHECK,
+            f"Checked {account.id} for signs of theft",
+            detail,
+            evidence=[p.ref for p in strange],
+            about_bank=account.bank,
         )
         return payments
 

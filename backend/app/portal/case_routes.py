@@ -13,7 +13,7 @@ from app.engine.questions import OWN_ACCOUNT
 from app.engine.tables import Case, Correction, Freeze, LlmCall, Message, Step
 from app.portal.access import Db, SignedIn, Viewer
 from app.portal.tables import Role
-from app.portal.visibility import WHY, Eyes, Place, eyes_of, place_of
+from app.portal.visibility import Eyes, Place, eyes_of, place_of, why_visible
 
 router = APIRouter(prefix="/api", tags=["cases"])
 
@@ -87,7 +87,7 @@ def _row(case: Case, freezes: list[Freeze], eyes: Eyes) -> dict:
         "summary": eyes.summary(case, freezes),
         "urgent": eyes.urgent(case, freezes),
         "unsure": eyes.read(case.unsure),
-        "linked": len(case.facts.get("linked", {})) if eyes.place != Place.MONEY_BANK else 0,
+        "linked": len(case.facts.get("linked", {})) if not eyes.place.sees_a_part else 0,
     }
 
 
@@ -113,10 +113,10 @@ async def read_case(case_id: int, viewer: Inside, db: Db) -> dict:
         linked_ids = [int(other) for other in case.facts.get("linked", {})]
         linked = list(await session.scalars(select(Case).where(Case.id.in_(linked_ids)).order_by(Case.id)))
     eyes = eyes_of(viewer, case, place)
-    everything = place != Place.MONEY_BANK
+    everything = not place.sees_a_part
     return _row(case, freezes, eyes) | {
         "run": {"id": run.id, "run_id": run.run_id, "server": server_name(run.server), "status": run.status},
-        "why_visible": WHY[place],
+        "why_visible": why_visible(place, case),
         "messages": [_message(message, eyes) for message in messages] if everything else [],
         "payments": eyes.read(_payments(case, eyes)),
         "release": eyes.read(case.facts.get("release")),

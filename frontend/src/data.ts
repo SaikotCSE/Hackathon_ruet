@@ -28,7 +28,7 @@ export interface CaseRow {
   city_case_id: string;
   kind: "theft" | "release" | "access";
   bank: string;
-  place: "customers_bank" | "money_bank" | "operator";
+  place: "customers_bank" | "money_bank" | "asked_bank" | "operator";
   opened_at: string;
   closed_at: string | null;
   outcome: string | null;
