@@ -2,6 +2,7 @@
 
 import json
 
+from app.engine.questions import Choice, ReadyAnswer
 from app.engine.reading import FileKind, FileReading, Story, Topic
 from app.engine.tables import Case, Step
 from app.engine.writing import Match, StoryCheck
@@ -131,3 +132,35 @@ def test_an_account_named_only_in_a_file_is_checked_and_its_balance_is_not_kept(
         assert f"{BALANCE:,}" not in json.dumps(case.facts)
 
     play(scenario, {"ONE_TIME_CODE": CODE, "RECENT_ACTIVITY": "7,500 came last week"}, [known])
+
+
+def test_a_rule_that_arrives_as_a_pdf_during_the_run_is_used_for_answers(quick):
+    asks = reading(Story.NOT_SAID).model_copy(update={"topic": Topic.QUESTION, "questions": ["What is the limit?"]})
+    llm = FakeLlm(
+        read_message=asks,
+        choose_documents=Choice(document_ids=["XX-C9"], about_own_account=False),
+        answer_question=ReadyAnswer(found=True, answer="The new circular explains it.", source_ids=["XX-C9"]),
+    )
+    circular = {
+        "id": "XX-C9",
+        "issuer": "BCB",
+        "title": "An invented circular",
+        "issued": "2027-01-01",
+        "effective": "2027-01-01",
+        "body": None,
+        "attachment": pdf("F-50"),
+    }
+
+    async def scenario(db, city):
+        engine = start(db, city, llm)
+        await city.begin("BCB")
+        await city.emit("RULE_CHANGE", bank="BCB", withdrawn="BC-M04", document=circular, freezes_under_review=[])
+        await city.write("MSG-1", "BCB", VICTIM, "What is the limit?", None)
+        await city.until_the_end()
+        await engine.stop()
+        assert city.replies["MSG-1"] == "The new circular explains it."
+        [question] = llm.prompts["answer question"]
+        assert question.pdfs == (b"/files/F-50",)
+        assert "XX-C9" in question.content
+
+    play(scenario)

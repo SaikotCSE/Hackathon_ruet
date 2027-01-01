@@ -254,7 +254,9 @@ class FakeLlm:
 
     def __init__(self, **answers: BaseModel | Callable[[str], BaseModel]) -> None:
         self.answers = answers
+        self.prompts: dict[str, list] = {}
 
     async def ask(self, purpose: str, prompt, schema, pace, subject, *, is_decision: bool = False):
+        self.prompts.setdefault(purpose, []).append(prompt)
         answer = self.answers.get(purpose.replace(" ", "_"))
         return answer(prompt.content) if callable(answer) else answer
