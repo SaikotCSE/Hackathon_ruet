@@ -173,10 +173,13 @@ async def _confirm_answer(session: AsyncSession, run: Run, action: Action, resul
     if freeze is None:
         return
     if result["status"] == "ACCEPTED":
+        was_temporary = freeze.kind == "TEMPORARY"
         freeze.kind, freeze.status, freeze.ends_at = "PERMANENT", "ACTIVE", None
         freeze.basis, freeze.evidence = action.request["basis"], action.request["evidence"]
         title, detail = (
-            f"The freeze on {freeze.account_id} is now permanent",
+            f"The freeze on {freeze.account_id} is now permanent"
+            if was_temporary
+            else f"The freeze on {freeze.account_id} is confirmed under {freeze.basis}",
             f"{taka(freeze.amount)} can't be taken out.",
         )
     else:

@@ -240,7 +240,11 @@ def _look_after(
     evidence = [ref for kind in Evidence if kind in needed for ref in evidence_by_kind[kind]]
     tried = [a for a in confirms if a.request["basis"] == basis and a.request["evidence"] == evidence]
     if not missing and not tried:
-        why = f"The rule behind this freeze changed to {basis}." if under_review else "All the proof has arrived."
+        what = f"{taka(freeze.amount)} freeze on {freeze.account_id}"
+        title = f"Asked {freeze.bank} to confirm the {what} under {basis}"
+        why = "The rule behind this freeze was replaced, so the bank wants it confirmed under the new one."
+        if not under_review:
+            title, why = f"Asked {freeze.bank} to make the {what} permanent", "All the proof has arrived."
         plan.actions.append(
             Planned(
                 purpose=f"confirm {freeze.freeze_id} #{len(confirms) + 1}",
@@ -251,7 +255,7 @@ def _look_after(
                     "evidence": evidence,
                 },
                 bank=freeze.bank,
-                title=f"Asked {freeze.bank} to make the {taka(freeze.amount)} freeze on {freeze.account_id} permanent",
+                title=title,
                 detail=why,
                 evidence=tuple(evidence),
                 documents=(basis,),

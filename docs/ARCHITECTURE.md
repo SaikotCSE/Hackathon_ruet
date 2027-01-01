@@ -1,0 +1,329 @@
+# How Golden Hour works
+
+Stolen money crosses five banks in minutes. Each bank sees only its own accounts and works under its own rules, so
+nobody can follow the money. Golden Hour is one service that all five banks subscribe to. It handles each customer
+message from the first word to the closed case without a person, and it can explain every decision afterwards.
+
+This document says how it is built, why we built it that way, what we rejected, and where its limits are.
+
+1. [The system](#1-the-system)
+2. [From a message to a closed case](#2-from-a-message-to-a-closed-case)
+3. [How a theft is decided](#3-how-a-theft-is-decided)
+4. [Choosing the right bank's rule](#4-choosing-the-right-banks-rule)
+5. [The main design decisions](#5-the-main-design-decisions)
+6. [When something fails](#6-when-something-fails)
+7. [When a decision turns out to be wrong](#7-when-a-decision-turns-out-to-be-wrong)
+8. [Who may see what](#8-who-may-see-what)
+9. [Data](#9-data)
+10. [What the language model costs](#10-what-the-language-model-costs)
+11. [Limits, and what we would improve](#11-limits-and-what-we-would-improve)
+
+## 1. The system
+
+```mermaid
+flowchart LR
+    city["Byte City<br/>(customers and five banks)"]
+    gemini["Google Gemini<br/>(four models, several keys)"]
+    cron["cron-job.org"]
+
+    subgraph render["Render, free plan"]
+        subgraph api["Web service: one Python process"]
+            events["POST /events<br/>check key, save, answer 200"]
+            worker["Run workers<br/>one per live run"]
+            loops["Case loops<br/>gather, decide, act"]
+            portal_api["Portal API<br/>sign-in, isolation"]
+        end
+        db[("Postgres<br/>events, cases, actions,<br/>timeline, costs")]
+        web["Static site<br/>admin and bank portals"]
+    end
+
+    city -- "events" --> events
+    events --> db
+    events -. "wake" .-> worker
+    worker --> loops
+    loops <--> db
+    loops -- "look-ups, actions, replies" --> city
+    loops -- "read, compare, word" --> gemini
+    web --> portal_api --> db
+    cron -- "every 10 minutes" --> api
+```
+
+| Folder | What it does |
+|---|---|
+| [`backend/app/city`](../backend/app/city) | Talks to Byte City: receives events, keeps its limits, turns its errors into meaning |
+| [`backend/app/engine`](../backend/app/engine) | The work: reading, tracing, deciding, acting, closing |
+| [`backend/app/rules`](../backend/app/rules) and [`backend/knowledge`](../backend/knowledge) | Each bank's freezing rules as data, and the text of its documents |
+| [`backend/app/llm`](../backend/app/llm) | Asks Gemini, moves between models and keys, records what every call cost |
+| [`backend/app/portal`](../backend/app/portal) | Sign-in, what each viewer may see, notices, corrections, the admin page |
+| [`frontend/src`](../frontend/src) | The two portals in React |
+
+## 2. From a message to a closed case
+
+```mermaid
+flowchart TD
+    m["Customer message"] --> read["Gemini fills in a form:<br/>topic, story, amount, language"]
+    read --> kind{"What is it?"}
+    kind -- "question" --> answer["Answer from the bank's current<br/>documents and notices, naming them"]
+    kind -- "greeting, advertising" --> short["Short polite reply"]
+    kind -- "theft, frozen money,<br/>someone else's account" --> same{"Same matter as<br/>an existing case?"}
+    same -- "yes" --> join["Join that case"]
+    same -- "no" --> open["Open a case, reply at once"]
+    join --> loop
+    open --> loop
+
+    subgraph loop["The case loop: runs again on every event, answer and timer"]
+        direction LR
+        gather["Gather<br/>payments, accounts,<br/>answers, freezes"] --> decide["Decide<br/>plain code,<br/>no network"] --> act["Act<br/>save each action,<br/>then send it"] --> gather
+    end
+
+    loop --> close["Close: honest outcome,<br/>reply to the customer,<br/>report to the bank"]
+```
+
+Three kinds of cases use the same loop:
+
+| Case | The question it must answer | File |
+|---|---|---|
+| Theft | Was this stolen, where is the money now, and which rule lets us freeze it? | [`theft.py`](../backend/app/engine/theft.py) |
+| Release | Does the owner's explanation fit who really paid, or not? | [`release.py`](../backend/app/engine/release.py) |
+| Access | May this caller hear anything about someone else's account? | [`identity.py`](../backend/app/engine/identity.py) |
+
+A case with a live freeze stays open until six city minutes before the run ends. A rule can change at any time, and a
+closed case could no longer confirm its freeze under the new rule.
+
+## 3. How a theft is decided
+
+Code checks the conditions below and shows them as a list on the case page. A freeze needs all of them. One sign alone
+proves nothing, because people do lie to get someone else's money frozen.
+
+```mermaid
+flowchart TD
+    a["1. Do the bank's records show this payment,<br/>and did it leave the caller's own account?"] -- "no" --> ask["Ask for the id, amount and time.<br/>Still nothing: say that we can't find it"]
+    a -- "yes" --> b["2. Is the story theft or a trick,<br/>not a quarrel about goods?"]
+    b --> c["3. Do the records fit the story?<br/>Earlier payments between the two, or an<br/>ordinary shop or agent, speak against it"]
+    c --> d["4. Does the receiving account show a<br/>warning sign of its own?"]
+    d --> all{"How many hold?"}
+    all -- "all" --> freeze["Freeze now, ask questions meanwhile"]
+    all -- "signs point both ways" --> second["Hear the caller, then a second opinion<br/>from the model. It can lower our<br/>confidence, never skip a condition"]
+    all -- "the records contradict the caller" --> hear["Hear the caller first"] --> refuse["No freeze, and we say why"]
+    second --> freeze
+    second --> refuse
+```
+
+The warning signs are in [`signs.py`](../backend/app/engine/signs.py):
+
+| Strong: one is enough | Weak: two are needed |
+|---|---|
+| More arrived at once than the account usually gets in a month | The SIM was changed in the week before |
+| Most of it left again within an hour | The account is less than 90 days old |
+| Several people paid it for the first time tonight | Long silence, then a large sum |
+| Another theft reported tonight also leads here | It shares a phone number with another account in the trail |
+
+A shop or agent whose takings fit its past months is the opposite of a sign. The trail ends there, and its money is
+never frozen, as City Notice 3 asks.
+
+**Waiting and refusing are not the same risk.** Stolen money was cashed out within 6 to 51 city minutes in the practice
+cases, so a freeze can't wait for answers. A refusal can, so people are always heard before we turn them down.
+
+## 4. Choosing the right bank's rule
+
+The rule that counts is the one of the bank that *holds the money*, not the caller's bank. We read all 97 documents
+before the event's runs and wrote every freezing rule as data in
+[`rules.json`](../backend/knowledge/rules.json), which people then checked against the text.
+[`rules/model.py`](../backend/app/rules/model.py) applies City Notice 1: only the bank's own documents count, a newer
+one replaces an older one, and a circular beats the manual it names.
+
+| Money is at | Freeze needs | We also watch for |
+|---|---|---|
+| Byte City Bank | A trace, and an approval above 100,000 Tk | One request per account in a case, so we trace first and then ask for the right amount |
+| Doel Wallet | A trace | 50,000 Tk per request, so larger sums are split |
+| Neon Bank | Up to 25,000 Tk a trace. Above that a trace and a statement for a temporary freeze, then a police report | We renew the temporary freeze early while the report is on its way |
+| Old Harbour Bank | A trace and an account check | The night desk from 23:30 to 06:00 |
+| Skyline Bank | A trace and a statement | It isn't connected, so owners and onward payments are hidden |
+
+If the API and a document disagree, the API wins. Neon's document promises 30 minutes for a temporary freeze, but in
+practice it ended after 20. The service learns the real length from freezes that ended early, and renews after a third
+of the promised time.
+
+**When a rule changes during a run**, Gemini turns the new document into the same rule format and code checks the result.
+The change counts for that run only. Freezes that the bank puts under review are confirmed again under the new document.
+If no model answers, we keep the old conditions under the new document's name and mark the case as unsure.
+
+## 5. The main design decisions
+
+### The model reads and words. Code decides and acts.
+
+Gemini turns a message or a scanned PDF into a form, compares a story with facts, and words the bank's report. It has no
+tools and never chooses an action. Whatever a customer writes, the worst it can do is fill in a false claim, and claims
+are checked against the banks' records. Ids that don't appear in the customer's own text are thrown away.
+
+*Rejected:* an agent that can call the freeze function itself. It can be talked into a freeze, costs several times more
+tokens, gives a different answer on another day, and can't continue after a restart.
+
+### Every case is a short loop that can always start again.
+
+Each pass reads everything from the database, decides, and saves what it does. It doesn't matter whether the last pass
+ended a second ago or before a crash.
+
+*Rejected:* one long script per case, which is lost when the process dies. Celery with Redis, which needs a second
+service and more memory than the free plan has. A workflow engine such as Temporal, which is more than one hackathon day
+can explain and run.
+
+### An action is a row in the database before it is a request.
+
+```mermaid
+stateDiagram-v2
+    [*] --> planned: saved with its reason
+    planned --> started: the city accepted it
+    planned --> planned: bank unavailable, it did not happen
+    planned --> uncertain: timeout, nobody knows
+    uncertain --> started: found in the city's list
+    uncertain --> planned: not in the list, safe to repeat
+    started --> done: result by event or look-up
+    planned --> failed: refused for good
+    done --> [*]
+    failed --> [*]
+```
+
+Every action has one purpose, such as "freeze this account, first request", and the purpose is unique in its case. A
+loop can plan the same thing on every pass and it still happens once. After a timeout we look at the city's own list
+before repeating a freeze, because a second freeze would lock an innocent share of the account.
+
+*Rejected:* sending first and saving afterwards, and trusting the idempotency key alone.
+
+### Events are saved first and understood later.
+
+`POST /events` checks the key, writes one row and answers. Duplicates hit a unique index. If the database is down we
+answer 503, and the city sends the event again. At startup, and every 20 seconds without news, we ask the city for
+events we missed.
+
+### Runs never mix.
+
+Run names repeat, so everything belongs to our own run number. The token that a bank hands us tells two runs with the
+same name apart. Rule changes, links between cases and clocks stay inside their run.
+
+### The trail is a replay, not a guess.
+
+[`trace.py`](../backend/app/engine/trace.py) replays all payments in the order they happened. Payments out of an account
+count as stolen money up to the amount that arrived. Payments under 1,000 Tk count as the owner's own, so a grocer is
+never pulled in. Two branches that meet again are added up, and frozen money can't move on.
+
+*Rejected:* following only the largest payment, which loses split money. Marking everything downstream as stolen, which
+freezes honest people.
+
+### Customers get fixed texts. Officers get written reports.
+
+Each reply to a caller comes from a list that people checked in Bangla, Banglish and English. Only amounts are filled
+in. So a reply can't reveal another person's name or follow an instruction hidden in a message. The model words only the
+report that bank officers read, and only from facts we give it.
+
+### One small process.
+
+The API, the case loops and the portal's server run in one Python process of about 130 MB. The free plan gives 512 MB
+and a tenth of a processor, and nearly all our time is spent waiting for networks.
+
+*Rejected:* several workers, which would compete for the same case. A separate worker service, which the free plan
+doesn't include.
+
+## 6. When something fails
+
+| What fails | What happens | How we checked it |
+|---|---|---|
+| Our service restarts in the middle of a run | Open cases and unfinished actions are read from the database, missed events are fetched from the city | Automatic test that loses an event on purpose |
+| An event arrives twice | The unique index keeps one. The second only counts up | Automatic test, every event sent twice at once |
+| A bank is unavailable | The request did not happen, so it is sent again with growing pauses. The case is marked urgent | Automatic test, and a practice case |
+| A bank doesn't answer | Nobody knows, so we look at its list of requests before repeating | Automatic test, and a practice case |
+| The best Gemini model is slow or overloaded | The next model starts after 4 seconds beside it, and the first valid answer wins | Seen all day on the free plan |
+| No model answers at all | Keywords decide what the message is, questions get "ask your branch", and cases are marked unsure | Automatic test |
+| The database is away | `/events` answers 503 so that nothing is lost. `/healthz` stays up, so Render doesn't restart us for it | By design |
+| One event or case always fails | After four tries we go on without it, tell the customer to call the bank, and list it on the admin page | Automatic test |
+| A caller never answers | The case decides with what it has shortly before the run ends, and says what is missing | Practice cases |
+
+## 7. When a decision turns out to be wrong
+
+A freeze is a belief, and beliefs change:
+
+- **The caller's answer changes the picture.** The answer to "how did it happen?" is read as a story of its own. If it
+  shows a purchase instead of a theft, the freeze is released, the case closes as rejected, and the customer is told.
+- **The account's owner explains the money.** A release case compares the explanation with who really paid. Being the
+  owner, being in need or being in a hurry is not enough.
+- **The rule is withdrawn.** The freeze is confirmed under a current rule or given up.
+
+Each reversal is a step in the timeline: what we believed, what we learned, and for how many minutes the money was
+locked. Money that we gave back is never frozen a second time.
+
+**Officers can teach the service.** An officer marks a decision as wrong and says why. We save the circumstances of the
+case, never names, accounts or amounts. In a later case with the same circumstances the service asks for a second
+opinion with that correction in hand, and the case page quotes it. A correction can stop a freeze. It can't start one
+that the records don't support, so a careless correction does no harm to a customer.
+
+## 8. Who may see what
+
+One file, [`visibility.py`](../backend/app/portal/visibility.py), decides this for every route. The page only draws what
+the server sends.
+
+| Viewer | Sees | Doesn't see | Why |
+|---|---|---|---|
+| The customer's bank | The whole case, in the customer's words | Full account numbers at other banks | It must answer its customer. The others are not its customers |
+| A bank that holds, or held, the money | Its own account, the payments in and out, its freeze, the reasons and the rule | The customer's name, words and account number, and other banks' accounts | It must be able to defend the freeze. It doesn't need to know the victim for that |
+| Any other bank | The same "not found" as for a case that doesn't exist | Everything | Even the existence of a case is information |
+| The administrator | Every step, failure and cost | Customers' names and words | Running the service doesn't need them |
+
+A bank that waits for approval or is suspended gets nothing from any route. Its customers are still helped, because
+suspension closes the portal and not the service. Role, bank and approval are read from the database on each request, so
+a suspension works at once.
+
+Logs hold ids, never message texts, and a filter masks phone numbers in every line that any part of the program writes.
+
+## 9. Data
+
+```mermaid
+erDiagram
+    RUN_SESSION ||--o{ EVENT : receives
+    RUN_SESSION ||--o{ MESSAGE : has
+    RUN_SESSION ||--o{ CASE : has
+    RUN_SESSION ||--o{ RULE_CHANGE : has
+    CASE ||--o{ MESSAGE : "is about"
+    CASE ||--o{ STATEMENT : "caller's answers"
+    CASE ||--o{ ACTION : "sends"
+    CASE ||--o{ FREEZE : "holds"
+    CASE ||--o{ STEP : "timeline"
+    CASE ||--o{ LLM_CALL : "costs"
+    CASE ||--o{ CORRECTION : "is corrected by"
+    BANK ||--o{ USER : employs
+    BANK ||--o{ NOTICE : publishes
+    BANK ||--o{ CORRECTION : writes
+    USER ||--o{ CORRECTION : signs
+```
+
+`STEP` is the record that officers and judges read: when, what, why, which evidence, which document, and what we were
+unsure about. It is written in the same transaction as the change it describes, so the two can't disagree.
+
+## 10. What the language model costs
+
+Every call is saved with its tokens, and its cost is worked out from Google's list prices, also while we use the free
+plan. Each case page shows one number, and the admin page the total.
+
+A typical case uses three to five short calls and costs **$0.001 to $0.006**. What keeps it low:
+
+- The documents are never sent whole. Freezing rules are data, and a question gets only the few documents whose titles
+  fit it.
+- Each message, answer and PDF is read once, and the result is saved.
+- A second opinion is asked only when the signs point both ways.
+- Customer replies are fixed texts and cost nothing.
+
+Models are tried from the most capable down: 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite. On the free plan the
+strongest ones are often overloaded, so most reading was done by 3.5 Flash-Lite in 1 to 4 seconds. When a model's daily
+quota runs low, what is left is kept for decisions.
+
+## 11. Limits, and what we would improve
+
+| Limit today | What we would do next |
+|---|---|
+| The free plan sleeps without visitors, and one process is one point of failure | A paid instance, and a lock per case in the database so that two processes can share the work |
+| The free Postgres is deleted after 30 days and has no backup | A paid database with daily backups |
+| Warning signs use fixed limits that we chose from documents and practice cases | Measure them against real, closed cases and adjust them for each bank |
+| Names are compared as words, so a spelling difference can hide a relative | Compare by sound across Bangla and Latin letters |
+| We learn from corrections by similar circumstances only | Review them every month and turn good ones into rules |
+| Skyline hides owners and onward payments, so the trail ends there | Agree a minimal shared record with that bank |
+| A bank officer's sign-in is a password | Second factor, and single sign-on with the bank |
+| One language model provider | A second provider behind the same router |

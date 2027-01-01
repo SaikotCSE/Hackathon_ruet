@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from app.engine.money import Proof, plan_account
+from app.engine.money import Proof, plan_account, plan_release
 from app.engine.tables import Action, ActionStatus, Freeze
 from app.engine.trace import follow
 from app.rules.book import base_rules
@@ -125,3 +125,28 @@ def test_renewals_do_not_use_up_the_limit_on_requests():
 def test_times_are_city_times():
     assert minute(95) - START == timedelta(minutes=95)
     assert f"{minute(95):%H:%M}" == "23:35"
+
+
+def test_money_that_we_gave_back_is_never_frozen_again():
+    given_back = frozen("DW-0009", 30_000, "DW-C11", status="RELEASED")
+    assert plan("DW-0009", 30_000, freezes=[given_back]).actions == []
+
+
+@pytest.mark.parametrize(
+    ("bank", "evidence"),
+    [
+        ("BCB", ["ACC", "TX-1"]),
+        ("DOEL", ["ACC", "ST-1"]),
+        ("NEON", ["ACC", "ST-1"]),
+        ("OHB", ["ACC", "TX-1"]),
+        ("SKY", ["ACC", "ST-1"]),
+    ],
+)
+def test_a_release_sends_what_that_bank_asks_for_and_then_everything_once_more(bank, evidence):
+    rules = base_rules().for_bank(bank, START.date())
+    proof = {Evidence.ACCOUNT_CHECK: ("ACC",), Evidence.TRACE: ("TX-1",), Evidence.STATEMENT: ("ST-1",)}
+    first = plan_release("FZ-1", "ACC", 9_000, rules, proof, [], "why")
+    assert first.request["evidence"] == evidence
+    second = plan_release("FZ-1", "ACC", 9_000, rules, proof, [sent(first.request)], "why")
+    assert second.request["evidence"] == ["ACC", "TX-1", "ST-1"]
+    assert plan_release("FZ-1", "ACC", 9_000, rules, proof, [sent(first.request)] * 2, "why") is None

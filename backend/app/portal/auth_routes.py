@@ -4,7 +4,7 @@ import time
 from collections import defaultdict, deque
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -34,25 +34,29 @@ class Session(BaseModel):
     viewer: Viewer
 
 
-class AttemptLimit:
-    """Slows down password guessing: ten tries per account and address in five minutes."""
+class GuessLimit:
+    """Slows down password guessing: ten wrong passwords for one account in five minutes."""
 
     def __init__(self, allowed: int = 10, seconds: float = 300) -> None:
         self._allowed = allowed
         self._seconds = seconds
-        self._attempts: dict[str, deque[float]] = defaultdict(deque)
+        self._failures: dict[str, deque[float]] = defaultdict(deque)
 
-    def check(self, who: str) -> None:
-        now = time.monotonic()
-        attempts = self._attempts[who]
-        while attempts and attempts[0] < now - self._seconds:
-            attempts.popleft()
-        if len(attempts) >= self._allowed:
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again shortly.")
-        attempts.append(now)
+    def check(self, email: str) -> None:
+        failures = self._failures[email]
+        while failures and failures[0] < time.monotonic() - self._seconds:
+            failures.popleft()
+        if len(failures) >= self._allowed:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again in a few minutes.")
+
+    def wrong(self, email: str) -> None:
+        self._failures[email].append(time.monotonic())
+
+    def right(self, email: str) -> None:
+        self._failures.pop(email, None)
 
 
-_limit = AttemptLimit()
+_limit = GuessLimit()
 
 
 @router.post("/sign-up", status_code=status.HTTP_201_CREATED)
@@ -73,13 +77,15 @@ async def sign_up(form: SignUp, db: Db) -> dict[str, str]:
 
 
 @router.post("/sign-in")
-async def sign_in(form: SignIn, request: Request, db: Db, settings: Config) -> Session:
-    _limit.check(f"{form.email}|{request.client.host if request.client else ''}")
+async def sign_in(form: SignIn, db: Db, settings: Config) -> Session:
+    _limit.check(form.email)
     async with db.transaction() as session:
         user = await session.scalar(select(User).where(User.email == form.email))
         bank = await session.get(Bank, user.bank_id) if user and user.bank_id else None
     if not await verify_password(form.password, user.password_hash if user else None) or user is None:
+        _limit.wrong(form.email)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password.")
+    _limit.right(form.email)
     return Session(token=issue_token(user.id, settings), viewer=viewer_of(user, bank))
 
 

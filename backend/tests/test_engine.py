@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -15,11 +16,14 @@ from app.engine import actions, worker
 from app.engine.assess import Opinion
 from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
 from app.engine.run import Services
-from app.engine.tables import Case, Freeze, Step
+from app.engine.tables import Case, Correction, Freeze, Step
 from app.engine.timeline import StepKind
 from app.engine.worker import Engine
 from app.engine.writing import SecondOpinion
 from app.main import migrate
+from app.portal.correction_routes import opposite_decision
+from app.portal.tables import Role, User
+from app.seed import seed
 from tests.fake_city import MINUTE, FakeCity, FakeLlm
 from tests.people import MULE, VICTIM, paid
 
@@ -50,7 +54,7 @@ def quick(monkeypatch) -> None:
     monkeypatch.setattr(actions, "_RETRY_AFTER", (0.05,))
 
 
-def play(scenario, answers: dict[str, str] | None = None) -> None:
+def play(scenario, answers: dict[str, str] | None = None, payments=(THEFT,)) -> None:
     async def run() -> None:
         url = make_url(get_settings().database_url).set(database="golden_hour_test")
         db = Database(url.render_as_string(hide_password=False))
@@ -60,7 +64,7 @@ def play(scenario, answers: dict[str, str] | None = None) -> None:
             pytest.skip("needs the database golden_hour_test")
         try:
             # A new address for each test keeps its run apart from all the others.
-            city = FakeCity(f"http://{uuid.uuid4().hex}.test", [THEFT], answers or {})
+            city = FakeCity(f"http://{uuid.uuid4().hex}.test", list(payments), answers or {})
             await scenario(db, city)
         finally:
             await db.close()
@@ -194,5 +198,69 @@ def test_without_any_language_model_people_still_get_an_answer_and_an_honest_end
         assert city.closings["K-MSG-1"]["outcome"] in ("RECOVERED", "REJECTED")
         [case] = await rows(db, city, Case)
         assert case.unsure
+
+    play(scenario)
+
+
+def test_victims_whose_money_reached_the_same_account_are_linked(quick):
+    other_victim = "NB-0007"
+    other_theft = paid("TX-700002", other_victim, MULE, 15_000, -2)
+
+    async def scenario(db, city):
+        engine = start(db, city, TRICKED)
+        await city.begin("BCB", "DOEL", "NEON")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await city.write("MSG-2", "NEON", other_victim, WORDS, other_theft.ref)
+        await city.until_the_end()
+        await engine.stop()
+        one, two = await rows(db, city, Case)
+        assert one.facts["linked"] == {str(two.id): [MULE]}
+        assert two.facts["linked"] == {str(one.id): [MULE]}
+        links = [step for step in await rows(db, city, Step) if step.kind == StepKind.LINK]
+        assert {step.case_id for step in links} == {one.id, two.id}
+
+    play(scenario, payments=(THEFT, other_theft))
+
+
+def test_an_officers_correction_changes_a_later_similar_case_and_is_shown_there(quick):
+    lesson = "This kind of account collects rent for a hostel"
+    nobody = SimpleNamespace(
+        **{f"seed_{who}_{what}": "" for who in ("admin", "bcb", "neon") for what in ("email", "password")}
+    )
+    advised = FakeLlm(
+        read_message=reading(Story.TRICKED),
+        second_opinion=SecondOpinion(opinion=Opinion.NOT_THEFT, because="It fits the correction.", doubt=None),
+    )
+
+    async def one_run(db, city, llm) -> Case:
+        engine = start(db, city, llm)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await city.until_the_end()
+        await engine.stop()
+        return (await rows(db, city, Case))[0]
+
+    async def scenario(db, city):
+        await seed(db, nobody)
+        first = await one_run(db, city, TRICKED)
+        assert first.outcome == "recovered"
+        async with db.transaction() as session:
+            officer = User(email=f"{uuid.uuid4().hex}@example.test", password_hash="", role=Role.OFFICER, bank_id="BCB")
+            session.add(officer)
+            await session.flush()
+            words = {"verdict": opposite_decision(first), "lesson": lesson}
+            features = {"payments": first.facts["features"]}
+            correction = Correction(bank_id="BCB", case_id=first.id, officer_id=officer.id, features=features, **words)
+            session.add(correction)
+        try:
+            later = FakeCity(f"http://{uuid.uuid4().hex}.test", [THEFT], {})
+            second = await one_run(db, later, advised)
+            assert second.outcome == "rejected"
+            assert later.sent("REQUEST_FREEZE") == []
+            shown = [step for step in await rows(db, later, Step) if step.kind == StepKind.LESSON]
+            assert lesson in shown[0].detail
+        finally:
+            async with db.transaction() as session:
+                await session.delete(await session.get_one(Correction, correction.id))
 
     play(scenario)
