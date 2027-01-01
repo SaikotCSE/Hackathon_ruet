@@ -69,7 +69,8 @@ def test_an_honest_owner_gets_the_money_back_also_shortly_before_the_run_ends(qu
         city.freeze_earlier(MULE, 9_000)
         engine = start(db, city, llm)
         await city.begin("BCB", "DOEL")
-        city._later(11, city.write("MSG-1", "DOEL", MULE, "Please release my rent", None))
+        # Cases without a live freeze of their own are closed at minute 10, and minute 14 is the last moment.
+        city._later(10.2, city.write("MSG-1", "DOEL", MULE, "Please release my rent", None))
         await city.until_the_end()
         await engine.stop()
         assert len(city.sent("RELEASE_FREEZE")) == 1
