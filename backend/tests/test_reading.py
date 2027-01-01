@@ -58,6 +58,7 @@ def test_a_bad_purchase_is_a_quarrel_even_when_the_model_calls_it_a_trick(story,
 def test_ids_from_a_scan_are_found_in_any_spelling():
     assert find_ids(TRANSFER_ID, " tx-1000001 ", "TX – ১০০০০০২", "no id") == ["TX-1000001", "TX-1000002"]
     assert find_ids(ACCOUNT_ID, "from bc-0001 to NB - 0002") == ["BC-0001", "NB-0002"]
+    assert find_ids(ACCOUNT_ID, "a longer one is DW-12345, and OH-12 is none") == ["DW-12345"]
 
 
 def test_without_a_model_a_message_about_a_payment_still_opens_a_case():

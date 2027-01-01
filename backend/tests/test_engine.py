@@ -19,7 +19,8 @@ from app.engine.assess import Opinion
 from app.engine.lessons import opposite_decision
 from app.engine.questions import Choice, ReadyAnswer
 from app.engine.reading import AnswerReading, Story, Topic
-from app.engine.tables import Action, ActionStatus, Case, Correction, Freeze, Step
+from app.engine.tables import Action, ActionStatus, Case, CaseKind, Correction, Freeze, Step
+from app.engine.theft import TheftCase
 from app.engine.timeline import StepKind
 from app.engine.writing import Match, SecondOpinion, StoryCheck
 from app.portal.access import Viewer
@@ -249,6 +250,35 @@ def test_an_event_we_cannot_read_holds_up_nothing(quick):
         assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
         problems = [step.title for step in await rows(db, city, Step) if step.kind == StepKind.PROBLEM]
         assert problems == ["We couldn't handle event 4 (action result)"]
+
+    play(scenario)
+
+
+@pytest.mark.parametrize("trouble_lasts, outcome", [(4, "RECOVERED"), (99, "LOST")])
+def test_a_case_that_keeps_failing_calls_an_officer_and_still_ends_honestly(quick, monkeypatch, trouble_lasts, outcome):
+    class Troubled(TheftCase):
+        async def advance(self):
+            if self.run.now < minute(trouble_lasts):
+                raise KeyError("an invented bug")
+            return await super().advance()
+
+    monkeypatch.setitem(worker._LOOPS, CaseKind.THEFT, Troubled)
+
+    async def scenario(db, city):
+        engine = start(db, city, TRICKED)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await asyncio.sleep(3 * MINUTE)
+        [case] = await rows(db, city, Case)
+        assert "an officer should look now" in case.urgent
+        await city.until_the_end()
+        await engine.stop()
+        assert city.closings["K-MSG-1"]["outcome"] == outcome
+        problems = [step.title for step in await rows(db, city, Step) if step.kind == StepKind.PROBLEM]
+        given_up = ["We couldn't finish this case"] if outcome == "LOST" else []
+        assert problems == ["We have trouble with this case", *given_up]
+        [case] = await rows(db, city, Case)
+        assert bool(case.urgent) == bool(given_up)
 
     play(scenario)
 

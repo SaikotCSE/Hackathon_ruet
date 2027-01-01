@@ -14,7 +14,7 @@ from app.llm.recorder import Llm, Subject
 from app.llm.router import CAREFUL, URGENT
 
 TRANSFER_ID = re.compile(r"\bTX-\d{4,}\b", re.IGNORECASE)
-ACCOUNT_ID = re.compile(r"\b(?:BC|DW|NB|OH|SK)-\d{4}\b", re.IGNORECASE)
+ACCOUNT_ID = re.compile(r"\b(?:BC|DW|NB|OH|SK)-\d{4,}\b", re.IGNORECASE)
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 _DASH = re.compile(r"\s*[-\u2010-\u2015]\s*")
 

@@ -286,7 +286,8 @@ doesn't include.
 | No model answers at all | Keywords decide what the message is, questions get "ask your branch", and cases are marked unsure | Played a practice problem with only invalid keys: every message answered, every case closed with the right outcome |
 | One Gemini key is wrong or used up | It is set aside, for good or until its limit resets, and the next key takes over for the same model | Automatic test, and one of our own keys |
 | The city starts again in the middle of a run and counts from R-1 again | The new run ends the old one, and nothing is carried over | Automatic test, with our service running and with it away |
-| One event or case always fails | After four tries we go on without it, tell the customer to call the bank, and list it on the admin page | Automatic test |
+| One event always fails | After four tries we go on without it and list it on the admin page | Automatic test |
+| One case always fails | After four tries in a row it is marked urgent, so that an officer looks at it now. We keep trying until closing time, because a later answer can still get it going. Then we say what is frozen and send the customer to the bank | Automatic test of both endings |
 | A caller never answers | The case decides with what it has shortly before the run ends, and says what is missing | Practice cases |
 
 ## 7. When a decision turns out to be wrong

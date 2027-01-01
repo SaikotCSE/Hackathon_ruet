@@ -356,7 +356,10 @@ class RunWorker:
             self._loops[case_id] = asyncio.create_task(self._case_loop(case_id))
 
     async def _case_loop(self, case_id: int) -> None:
-        """Repeat: take in new results, make one pass, wait for news or for the next look."""
+        """Repeat: take in new results, make one pass, wait for news or for the next look.
+
+        A case that keeps failing is tried until closing time, because a later answer can still get it going.
+        """
         wake = self._case_wakes[case_id]
         failures = 0
         while True:
@@ -365,6 +368,8 @@ class RunWorker:
                 if failures >= _TRIES and self._run.now >= self._run.closing_time:
                     await close_unfinished(await CaseFile.load(self._run, case_id))
                     return
+                if failures == _TRIES:
+                    await self._call_an_officer(case_id)
                 look_again = await self._one_pass(case_id)
                 if look_again is None:
                     return
@@ -379,6 +384,13 @@ class RunWorker:
                 await asyncio.wait_for(wake.wait(), timeout=seconds)
             except TimeoutError:
                 continue
+
+    async def _call_an_officer(self, case_id: int) -> None:
+        """We keep trying, but money may be moving, so somebody should know now and not at closing time."""
+        why = "Our system failed on this case several times in a row. It keeps trying, but an officer should look now."
+        async with self._db.transaction() as session:
+            await session.execute(update(Case).where(Case.id == case_id).values(urgent=why))
+            add_step(session, self._run, StepKind.PROBLEM, "We have trouble with this case", why, case_id=case_id)
 
     async def _one_pass(self, case_id: int) -> datetime | None:
         file = await self._up_to_date(case_id)
