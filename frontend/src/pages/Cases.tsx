@@ -2,29 +2,34 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Flags, kindOf, OutcomeBadge } from "../components/labels";
 import { RunPicker } from "../components/RunPicker";
-import { Badge, Empty, Loading, Problem } from "../components/ui";
-import { BANK_NAMES, type CaseRow, useCases } from "../data";
-import { dollars, shortTime } from "../format";
+import { Badge, Empty, Figure, Filters, Loading, Problem, type Tone } from "../components/ui";
+import { BANK_NAMES, type CaseRow, type Freeze, useCases, useFreezes } from "../data";
+import { dollars, shortTime, taka } from "../format";
 import { useRun } from "../run";
 
-const FILTERS: [name: string, keep: (row: CaseRow) => boolean][] = [
-  ["All", () => true],
-  ["Urgent", (row) => row.urgent !== null],
-  ["Unsure", (row) => row.unsure !== null],
-  ["Open", (row) => row.closed_at === null],
+const FILTERS: { name: string; tone?: Tone; keep: (row: CaseRow) => boolean }[] = [
+  { name: "All", keep: () => true },
+  { name: "Urgent", tone: "bad", keep: (row) => row.urgent !== null },
+  { name: "Unsure", tone: "warn", keep: (row) => row.unsure !== null },
+  { name: "Open", tone: "info", keep: (row) => row.closed_at === null },
 ];
+
+/** What needs an officer comes first. Within each group, the newest stays on top. */
+const rank = (row: CaseRow) => (row.urgent ? 0 : row.unsure ? 1 : 2);
 
 export function Cases() {
   const { run, loading } = useRun();
   const cases = useCases(run);
+  const freezes = useFreezes(run);
   const [filter, setFilter] = useState(0);
+  const rows = cases.data?.filter(FILTERS[filter].keep).sort((one, other) => rank(one) - rank(other)) ?? [];
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Cases</h1>
-          <p className="muted">The AI opens, investigates and closes every case by itself. Open one to see why.</p>
+          <p className="muted">The AI handles every case by itself. What is urgent or unsure comes first.</p>
         </div>
         <RunPicker />
       </header>
@@ -33,20 +38,37 @@ export function Cases() {
       {!loading && !run && <Empty>No run has started yet. Cases appear here as soon as customers write.</Empty>}
       {cases.data && (
         <>
-          <div className="filters" role="group" aria-label="Show">
-            {FILTERS.map(([name, keep], index) => (
-              <button key={name} className={index === filter ? "on" : ""} onClick={() => setFilter(index)}>
-                {name} <span className="count">{cases.data.filter(keep).length}</span>
-              </button>
-            ))}
-          </div>
-          {cases.data.filter(FILTERS[filter][1]).map((row) => (
+          {cases.data.length > 0 && freezes.data && <Totals cases={cases.data} freezes={freezes.data} />}
+          <Filters
+            choices={FILTERS.map(({ name, tone, keep }) => ({ name, tone, count: cases.data.filter(keep).length }))}
+            chosen={filter}
+            onChoose={setFilter}
+          />
+          {rows.map((row) => (
             <CaseLine key={row.id} row={row} />
           ))}
-          {cases.data.filter(FILTERS[filter][1]).length === 0 && <Empty>Nothing here in this run.</Empty>}
+          {rows.length === 0 && <Empty>Nothing here in this run.</Empty>}
         </>
       )}
     </>
+  );
+}
+
+const HOLDING: Freeze["status"][] = ["ACTIVE", "STARTING", "UNDER_REVIEW"];
+
+/** The whole run in three numbers. Like the administrator's page, it leaves out freezes from before the run. */
+function Totals({ cases, freezes }: { cases: CaseRow[]; freezes: Freeze[] }) {
+  const holding = freezes.filter((freeze) => !freeze.earlier_shift && HOLDING.includes(freeze.status));
+  return (
+    <div className="card figures totals">
+      <Figure label="Cases closed" value={`${cases.filter((row) => row.closed_at).length} of ${cases.length}`} />
+      <Figure
+        label="Money frozen"
+        value={taka(holding.reduce((sum, freeze) => sum + freeze.amount, 0))}
+        note={holding.length > 0 && `in ${holding.length} ${holding.length === 1 ? "freeze" : "freezes"}`}
+      />
+      <Figure label="LLM cost of these cases" value={dollars(cases.reduce((sum, row) => sum + row.cost_usd, 0))} />
+    </div>
   );
 }
 

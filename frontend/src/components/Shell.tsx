@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { type ReactNode, useEffect } from "react";
+import { NavLink, useLocation, useNavigationType } from "react-router-dom";
 import { useSession, type Viewer } from "../session";
 import { Logo } from "./Welcome";
 
@@ -23,6 +23,12 @@ const PAGES: Record<Viewer["role"], [path: string, label: string][]> = {
 
 export function Shell({ viewer, children }: { viewer: Viewer; children: ReactNode }) {
   const { signOut } = useSession();
+  const { pathname, hash } = useLocation();
+  const arrival = useNavigationType();
+  // A new page starts at its top. Going back returns to where the reader was.
+  useEffect(() => {
+    if (arrival !== "POP" && !hash) window.scrollTo(0, 0);
+  }, [pathname]);
   return (
     <>
       <header className="top">

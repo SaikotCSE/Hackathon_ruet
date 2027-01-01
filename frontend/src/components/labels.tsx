@@ -1,5 +1,8 @@
-import type { CaseRow, Freeze } from "../data";
+import { Link } from "react-router-dom";
+import { type CaseRow, type Freeze, useDocuments } from "../data";
 import { sentence } from "../format";
+import { useRun } from "../run";
+import { useSession } from "../session";
 import { Badge, type Tone } from "./ui";
 
 const KINDS: Record<CaseRow["kind"], string> = {
@@ -63,11 +66,25 @@ export function Flags({ urgent, unsure }: { urgent: string | null; unsure: strin
 }
 
 /** Ids of payments, accounts, statements and documents, so an officer can look each one up. */
-export function Ids({ label, ids }: { label: string; ids: string[] }) {
+export function Ids({ label, ids, rules = false }: { label: string; ids: string[]; rules?: boolean }) {
   if (ids.length === 0) return null;
   return (
     <span className="ids">
-      {label} {ids.map((id) => <code key={id}>{id}</code>)}
+      {label} {ids.map((id) => (rules ? <RuleId key={id} id={id} /> : <code key={id}>{id}</code>))}
     </span>
+  );
+}
+
+/** The document behind a decision. It opens if the officer's bank may read it, and stays plain if not. */
+export function RuleId({ id }: { id: string }) {
+  const { viewer } = useSession();
+  const { run } = useRun();
+  const documents = useDocuments(run, run !== null && viewer?.role === "officer");
+  const document = documents.data?.find((one) => one.id === id);
+  if (!document) return <code>{id}</code>;
+  return (
+    <Link to={`/documents#${id}`} title={document.title}>
+      <code>{id}</code>
+    </Link>
   );
 }

@@ -51,7 +51,7 @@ export function Decision({ data }: { data: CaseDetail }) {
       <p>
         <strong>{decided.title}.</strong> {decided.detail}
       </p>
-      <Ids label="Under" ids={decided.documents} />
+      <Ids label="Under" ids={decided.documents} rules />
     </Card>
   ) : null;
 }

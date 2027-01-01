@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { api } from "../api";
+import { api, isRefusal } from "../api";
 import { Card, Empty, Field, Loading, Problem } from "../components/ui";
 import { longTime } from "../format";
 
@@ -16,9 +16,10 @@ export function Notices() {
   const [editing, setEditing] = useState<number | "new" | null>(null);
 
   if (notices.isPending) return <Loading what="your notices" />;
-  if (notices.error) return <Problem error={notices.error} />;
+  if (!notices.data || isRefusal(notices.error)) return <Problem error={notices.error} />;
   return (
     <>
+      {notices.error && <Problem error={notices.error} />}
       <header className="page-head">
         <div>
           <h1>Notices</h1>

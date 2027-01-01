@@ -17,7 +17,13 @@ export function RunPicker() {
           ))}
         </select>
       </label>
-      {run.status === "ended" ? <Badge>Finished</Badge> : <Badge tone="info">Live</Badge>}
+      {run.status === "ended" ? (
+        <Badge>Finished</Badge>
+      ) : (
+        <Badge tone="info">
+          <span className="pulse" aria-hidden="true" /> Live
+        </Badge>
+      )}
       {newest && newest.id !== run.id && <button onClick={() => choose(null)}>Show the newest run</button>}
     </div>
   );

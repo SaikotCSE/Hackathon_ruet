@@ -1,20 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "../api";
+import { useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
+import { RuleText } from "../components/RuleText";
 import { RunPicker } from "../components/RunPicker";
 import { Badge, Loading, Problem, type Tone } from "../components/ui";
+import { type BankDocument, useDocuments } from "../data";
 import { useRun } from "../run";
-
-interface BankDocument {
-  id: string;
-  issuer: string;
-  title: string;
-  issued: string;
-  effective: string;
-  replaces: string | null;
-  status: "in force" | "changed in this run" | "not in force yet" | "replaced";
-  text: string;
-  used_for: string[];
-}
 
 const TONES: Record<BankDocument["status"], Tone> = {
   "in force": "good",
@@ -25,10 +15,15 @@ const TONES: Record<BankDocument["status"], Tone> = {
 
 export function Documents() {
   const { run } = useRun();
-  const documents = useQuery({
-    queryKey: ["documents", run?.id],
-    queryFn: () => api<BankDocument[]>(`/api/bank/documents${run ? `?run=${run.id}` : ""}`),
-  });
+  const documents = useDocuments(run);
+  // A rule's id on a case page leads here, straight to the text of that rule.
+  const wanted = useLocation().hash.slice(1);
+  const target = useRef<HTMLDetailsElement>(null);
+  const loaded = documents.data !== undefined;
+  useEffect(() => {
+    // Nothing may be returned here: newer browsers answer with a promise, and React would call it as a cleanup.
+    target.current?.scrollIntoView();
+  }, [wanted, loaded]);
   return (
     <>
       <header className="page-head">
@@ -44,7 +39,13 @@ export function Documents() {
       {documents.isPending && <Loading what="documents" />}
       {documents.error && <Problem error={documents.error} />}
       {documents.data?.map((document) => (
-        <details key={document.id} className={`card document ${document.status === "replaced" ? "faded" : ""}`}>
+        <details
+          key={document.id}
+          id={document.id}
+          ref={document.id === wanted ? target : undefined}
+          open={document.id === wanted}
+          className={`card document ${document.status === "replaced" ? "faded" : ""} ${document.id === wanted ? "wanted" : ""}`}
+        >
           <summary>
             <code>{document.id}</code> <strong>{document.title}</strong>{" "}
             <Badge tone={TONES[document.status]}>{document.status}</Badge>
@@ -60,7 +61,7 @@ export function Documents() {
             Issued {document.issued}, in force from {document.effective}
             {document.replaces && `, replaces ${document.replaces}`}
           </p>
-          <div className="pre document-text">{document.text}</div>
+          <RuleText text={document.text} />
         </details>
       ))}
     </>

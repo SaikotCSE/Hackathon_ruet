@@ -21,7 +21,8 @@ export function MoneyMap({ money }: { money: Money }) {
     <Card title="Money map" note="Select an account to see what we know about it">
       <div className="figures">
         {money.stolen !== null && <Figure label="Stolen" value={taka(money.stolen)} />}
-        <Figure label="Frozen now" value={taka(frozen)} />
+        {/* Without the stolen sum this is the view of a bank on the way, which hears nothing of freezes elsewhere. */}
+        <Figure label={money.stolen === null ? "Frozen at your bank" : "Frozen now"} value={taka(frozen)} />
         {money.cashed_out !== null && money.cashed_out > 0 && (
           <Figure label="Taken out in cash" value={taka(money.cashed_out)} />
         )}

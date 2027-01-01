@@ -18,6 +18,9 @@ export class ApiError extends Error {
   }
 }
 
+/** A silent server leaves what we know on the page. A "no" from it, such as after a suspension, takes it away. */
+export const isRefusal = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   const signedIn = token.get();

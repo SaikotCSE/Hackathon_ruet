@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
-import { Field, Problem } from "../components/ui";
+import { api } from "../api";
+import { Field, Problem, useSlow, WakingUp } from "../components/ui";
 import { Welcome } from "../components/Welcome";
 import { useSession } from "../session";
 
@@ -10,6 +12,9 @@ export function SignIn() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // This wakes a sleeping server while the visitor is still typing.
+  const greeting = useQuery({ queryKey: ["greeting"], queryFn: () => api("/healthz") });
+  const slow = useSlow(greeting.isPending || busy);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,6 +53,7 @@ export function SignIn() {
         <button className="primary wide" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
+        <div role="status">{slow && <WakingUp />}</div>
       </form>
       <p className="muted">
         Your bank is new here? <Link to="/sign-up">Sign up</Link>

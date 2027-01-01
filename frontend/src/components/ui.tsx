@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 export type Tone = "neutral" | "good" | "bad" | "warn" | "info";
 
@@ -37,11 +37,30 @@ export function Card({
   );
 }
 
+/** True once something has taken longer than a visitor expects. */
+export function useSlow(waiting: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting) return;
+    const timer = setTimeout(() => setSlow(true), 4_000);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return slow;
+}
+
+/** The free server sleeps without visitors. Someone who knows that waits, and someone who doesn't leaves. */
+export function WakingUp() {
+  return <p className="muted">The service may be waking up after a quiet time. That takes up to a minute.</p>;
+}
+
 export function Loading({ what }: { what: string }) {
+  const slow = useSlow(true);
   return (
-    <p className="muted centred" role="status">
-      Loading {what}…
-    </p>
+    <div className="muted centred" role="status">
+      <p>Loading {what}…</p>
+      {slow && <WakingUp />}
+    </div>
   );
 }
 
@@ -55,6 +74,32 @@ export function Problem({ error }: { error: unknown }) {
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
+}
+
+/** Buttons that narrow a list, each with the number of lines that it leaves. */
+export function Filters({
+  choices,
+  chosen,
+  onChoose,
+}: {
+  choices: { name: string; count: number; tone?: Tone }[];
+  chosen: number;
+  onChoose: (index: number) => void;
+}) {
+  return (
+    <div className="filters" role="group" aria-label="Show">
+      {choices.map(({ name, count, tone = "neutral" }, index) => (
+        <button
+          key={name}
+          className={index === chosen ? "on" : ""}
+          aria-pressed={index === chosen}
+          onClick={() => onChoose(index)}
+        >
+          {name} <span className={`count ${count > 0 ? tone : ""}`}>{count}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function Figure({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {

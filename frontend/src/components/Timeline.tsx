@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { BANK_NAMES, type Step } from "../data";
 import { shortTime } from "../format";
 import { Ids } from "./labels";
-import { Card } from "./ui";
+import { Card, Filters } from "./ui";
 
 /** What each kind of step is called, and how loudly the dot beside it speaks. */
 const KINDS: Record<string, [label: string, tone: string]> = {
@@ -23,6 +24,12 @@ const KINDS: Record<string, [label: string, tone: string]> = {
   closed: ["Closed", "decision"],
 };
 
+/** What the AI decided and did. The other steps are how it got there. */
+const MAIN = new Set(["decision", "action", "result", "rule_change", "link", "lesson", "problem", "closed"]);
+
+/** Up to this many steps, a reader sees them all at once and needs no filter. */
+const FEW = 8;
+
 /** The checklist and the report have their own place on the page, so the timeline only repeats them on request. */
 const ON_REQUEST: Record<string, string> = { decision: "Show the reasons", closed: "Show the report" };
 
@@ -39,10 +46,23 @@ function Detail({ step }: { step: Step }) {
 }
 
 export function Timeline({ steps }: { steps: Step[] }) {
+  const [filter, setFilter] = useState(0);
+  const main = steps.filter((step) => MAIN.has(step.kind) || step.unsure);
+  const shown = filter === 0 ? steps : main;
   return (
     <Card title="Step by step" note="Everything we learned, decided and did, in city time">
+      {steps.length > FEW && (
+        <Filters
+          choices={[
+            { name: "Every step", count: steps.length },
+            { name: "Decisions and actions", count: main.length },
+          ]}
+          chosen={filter}
+          onChoose={setFilter}
+        />
+      )}
       <ol className="timeline">
-        {steps.map((step) => {
+        {shown.map((step) => {
           const [label, tone] = KINDS[step.kind] ?? [step.kind, "work"];
           return (
             <li key={step.id}>
@@ -57,7 +77,7 @@ export function Timeline({ steps }: { steps: Step[] }) {
                   </span>
                 </p>
                 <Detail step={step} />
-                <Ids label="Evidence" ids={step.evidence} /> <Ids label="Under" ids={step.documents} />
+                <Ids label="Evidence" ids={step.evidence} /> <Ids label="Under" ids={step.documents} rules />
                 {step.unsure && (
                   <p className="flag warn">
                     <strong>Unsure</strong> {step.unsure}

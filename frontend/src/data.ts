@@ -159,6 +159,18 @@ export interface CaseDetail extends CaseRow {
   corrections: { id: number; should_be: string; why: string; at: string }[];
 }
 
+export interface BankDocument {
+  id: string;
+  issuer: string;
+  title: string;
+  issued: string;
+  effective: string;
+  replaces: string | null;
+  status: "in force" | "changed in this run" | "not in force yet" | "replaced";
+  text: string;
+  used_for: string[];
+}
+
 /** A live run changes every few seconds. A finished one never does. */
 const pace = (live: boolean) => (live ? 4_000 : (false as const));
 
@@ -184,6 +196,14 @@ export const useMessages = (run: Run | null) =>
     queryFn: () => api<ListedMessage[]>(`/api/messages?run=${run?.id}`),
     enabled: run !== null,
     refetchInterval: pace(run?.status !== "ended"),
+  });
+
+/** The rules that an officer's bank may read. The administrator has no such list. */
+export const useDocuments = (run: Run | null, enabled = true) =>
+  useQuery({
+    queryKey: ["documents", run?.id],
+    queryFn: () => api<BankDocument[]>(`/api/bank/documents${run ? `?run=${run.id}` : ""}`),
+    enabled,
   });
 
 export const useCase = (id: string) =>

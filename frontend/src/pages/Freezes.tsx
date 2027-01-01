@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { FreezeBadge } from "../components/labels";
+import { FreezeBadge, RuleId } from "../components/labels";
 import { RunPicker } from "../components/RunPicker";
 import { Empty, Loading, Problem } from "../components/ui";
 import { BANK_NAMES, type Freeze, useFreezes } from "../data";
@@ -59,7 +59,7 @@ function Row({ freeze }: { freeze: Freeze }) {
       <td>{BANK_NAMES[freeze.bank]}</td>
       <td className="num">{taka(freeze.amount)}</td>
       <td>
-        <code>{freeze.basis}</code>
+        <RuleId id={freeze.basis} />
       </td>
       <td>
         <FreezeBadge freeze={freeze} />

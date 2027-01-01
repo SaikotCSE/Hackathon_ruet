@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { ApiError, api, token } from "./api";
-import { Loading } from "./components/ui";
+import { Loading, Problem } from "./components/ui";
 
 export interface Viewer {
   user_id: number;
@@ -40,6 +40,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     refetchInterval: 15_000,
   });
 
+  /** Forgets what the last person saw. "me" itself stays, because this page would not notice a new entry by that name. */
+  const startOver = async (viewer: Viewer | null) => {
+    // An answer that is still on its way belongs to the last person, and would bring them back.
+    await queries.cancelQueries({ queryKey: ["me"] });
+    queries.removeQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+    queries.setQueryData(["me"], viewer);
+  };
+
   const session: Session = {
     viewer: me.data ?? null,
     signIn: async (email, password) => {
@@ -48,17 +56,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         body: { email, password },
       });
       token.set(answer.token);
-      queries.clear();
-      queries.setQueryData(["me"], answer.viewer);
+      await startOver(answer.viewer);
     },
     signOut: () => {
       token.clear();
-      queries.clear();
-      queries.setQueryData(["me"], null);
+      void startOver(null);
     },
   };
 
   if (me.isPending) return <Loading what="Golden Hour" />;
+  // A silent server is no reason to ask someone who is signed in for their password again.
+  if (me.data === undefined) {
+    return (
+      <main className="centred">
+        <Problem error={me.error} />
+        <p className="muted">You are still signed in. This page opens by itself as soon as the service answers.</p>
+      </main>
+    );
+  }
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }
 

@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api";
+import { api, isRefusal } from "../api";
 import { Decision } from "../components/Decision";
-import { Flags, FreezeBadge, Ids, kindOf, OutcomeBadge } from "../components/labels";
+import { Flags, FreezeBadge, Ids, kindOf, OutcomeBadge, RuleId } from "../components/labels";
 import { MoneyMap } from "../components/MoneyMap";
+import { Progress } from "../components/Progress";
 import { Timeline } from "../components/Timeline";
 import { Badge, Card, Empty, Field, Loading, Problem } from "../components/ui";
 import { BANK_NAMES, type CaseDetail, useCase } from "../data";
@@ -16,11 +17,12 @@ export function CasePage() {
   const { viewer } = useSession();
   const query = useCase(id);
   if (query.isPending) return <Loading what="the case" />;
-  if (query.error) return <Problem error={query.error} />;
+  if (!query.data || isRefusal(query.error)) return <Problem error={query.error} />;
   const data = query.data;
 
   return (
     <>
+      {query.error && <Problem error={query.error} />}
       <p className="back">
         <Link to="/cases">All cases</Link>
       </p>
@@ -42,6 +44,7 @@ export function CasePage() {
         </div>
       </header>
       <Flags urgent={data.urgent} unsure={data.unsure} />
+      <Progress data={data} />
       <p className="privacy">{data.why_visible}</p>
       <div className="columns">
         <div>
@@ -53,8 +56,8 @@ export function CasePage() {
           <Freezes data={data} />
           <LinkedCases data={data} />
           <Conversation data={data} />
-          {data.report_to_bank && <Report text={data.report_to_bank} />}
           {viewer?.role === "officer" && data.can_be_corrected && <Corrections data={data} />}
+          {data.report_to_bank && <Report text={data.report_to_bank} />}
           {data.llm_calls && <ModelCalls calls={data.llm_calls} />}
         </div>
       </div>
@@ -72,7 +75,7 @@ function Freezes({ data }: { data: CaseDetail }) {
             <strong>{taka(freeze.amount)}</strong> in <code>{freeze.account_id}</code> <FreezeBadge freeze={freeze} />
           </p>
           <p className="muted small">
-            {BANK_NAMES[freeze.bank]}, under <code>{freeze.basis}</code>.{" "}
+            {BANK_NAMES[freeze.bank]}, under <RuleId id={freeze.basis} />.{" "}
             {freeze.earlier_shift ? "From before this run." : `Placed ${shortTime(freeze.placed_at)}.`}
             {freeze.status === "ACTIVE" && freeze.ends_at && ` Ends ${shortTime(freeze.ends_at)} unless confirmed.`}
             {freeze.ended_at && ` Ended ${shortTime(freeze.ended_at)}.`}
