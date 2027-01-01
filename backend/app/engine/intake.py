@@ -27,6 +27,12 @@ _TOPIC_NAMES = {
     Topic.QUESTION: "an ordinary question",
     Topic.NOTHING_TO_DO: "nothing to act on",
 }
+# A message goes by the name of its case, also when the model first called it something else.
+TOPIC_OF_CASE = {
+    CaseKind.THEFT: Topic.THEFT,
+    CaseKind.RELEASE: Topic.RELEASE,
+    CaseKind.ACCESS: Topic.OTHER_PERSONS_ACCOUNT,
+}
 
 
 class Intake:
@@ -87,6 +93,7 @@ class Intake:
         message.reading = reading.model_dump(mode="json")
         async with self._db.transaction() as session:
             await session.execute(update(Message).where(Message.id == message.id).values(reading=message.reading))
+            topic = TOPIC_OF_CASE.get(_kind_of(message, reading), reading.topic)
             details = [reading.summary]
             if reading.amount_total:
                 details.append(f"Amount they name: {taka(reading.amount_total)}.")
@@ -96,7 +103,7 @@ class Intake:
                 session,
                 self._run,
                 StepKind.READING,
-                f"Read the message as {_TOPIC_NAMES[reading.topic]}",
+                f"Read the message as {_TOPIC_NAMES[topic]}",
                 " ".join(details),
                 message_row_id=message.id,
                 unsure=unsure,

@@ -114,8 +114,15 @@ def test_a_relatives_report_without_an_id_is_followed_and_belongs_to_the_victims
 
 
 def test_an_account_named_only_in_a_file_is_checked_and_its_balance_is_not_kept(quick):
+    # A model may call this a theft, but the caller only worries and wants to see the account.
     asks = reading(Story.NOT_SAID).model_copy(
-        update={"topic": Topic.OTHER_PERSONS_ACCOUNT, "wants_account_details": True, "account_ids": [MULE]}
+        update={
+            "topic": Topic.THEFT,
+            "amount_total": None,
+            "for_someone_else": True,
+            "wants_account_details": True,
+            "account_ids": [MULE],
+        }
     )
     llm = FakeLlm(read_message=asks, compare_story=StoryCheck(match=Match.MATCHES, because="It fits."))
     known = paid("TX-800001", SECOND_MULE, MULE, 7_500, -7 * 24 * 60)
@@ -128,6 +135,7 @@ def test_an_account_named_only_in_a_file_is_checked_and_its_balance_is_not_kept(
         await engine.stop()
         [case] = await rows(db, city, Case)
         assert case.outcome == "shared"
+        assert (await rows(db, city, Step))[0].title == "Read the message as a question about someone else's account"
         assert f"{BALANCE:,}" in city.closings["K-MSG-1"]["message_to_caller"]
         assert f"{BALANCE:,}" not in json.dumps(case.facts)
 

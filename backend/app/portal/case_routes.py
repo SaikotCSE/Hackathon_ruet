@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 
 from app.city.tables import RunSession
+from app.engine.intake import TOPIC_OF_CASE
 from app.engine.lessons import opposite_decision
 from app.engine.questions import OWN_ACCOUNT
 from app.engine.tables import Case, Correction, Freeze, LlmCall, Message, Step
@@ -230,6 +231,7 @@ async def list_messages(run: int, viewer: Inside, db: Db) -> list[dict]:
         is_private = place == Place.OPERATOR and OWN_ACCOUNT in sources
         rows.append(
             _message(message, eyes)
+            | ({"topic": TOPIC_OF_CASE[case.kind]} if case else {})
             | ({"reply": None} if is_private else {})
             | {
                 "reply_is_private": is_private,
