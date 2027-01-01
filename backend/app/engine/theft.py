@@ -596,6 +596,6 @@ def _trail_in_words(trace: Trace) -> str:
 
 
 def same_name(one: str, other: str) -> bool:
-    """Names match when one contains the other's words: 'Rahima' and 'Rahima Khatun'."""
+    """Names match when one contains every word of the other, so a first name alone is enough."""
     first, second = ({w for w in name.lower().replace(".", " ").split() if len(w) > 2} for name in (one, other))
     return bool(first and second) and (first <= second or second <= first)
