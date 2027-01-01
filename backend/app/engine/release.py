@@ -6,13 +6,14 @@ customer's explanation of where the money came from (every bank's manual, sectio
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
 from app.engine.casefile import LIVE, CaseFile
 from app.engine.closing import Outcome, close_case
 from app.engine.lessons import find_lessons, release_features
+from app.engine.money import plan_release
 from app.engine.signs import earlier_dealings, usual_month
 from app.engine.tables import Case, CaseKind, Correction, Freeze
 from app.engine.timeline import StepKind, add_step, taka
@@ -232,19 +233,17 @@ class ReleaseCase:
         return facts, regular, business, stolen
 
     async def _reported_stolen(self, payment: Payment) -> bool:
+        """A report alone isn't enough: another case must have judged the money to be stolen."""
         async with self.run.services.db.transaction() as session:
             others = await session.scalars(
                 select(Case.facts).where(Case.session_id == self.run.session_id, Case.id != self.case.id)
             )
-            for facts in others:
-                hops = (facts.get("trace") or {}).get("hops", [])
-                if payment.ref in facts.get("refs", []) or any(hop["ref"] == payment.ref for hop in hops):
-                    return True
-        return False
+            return any(
+                hop["ref"] == payment.ref for facts in others for hop in (facts.get("trace") or {}).get("hops", [])
+            )
 
     def _release_documents(self, bank: str) -> list[str]:
-        rules = self.run.rules_of(bank).documents
-        return [doc.id for doc in rules if doc.release_needs][:1] + ["CN-02"]
+        return [*self.run.rules_of(bank).release_documents, "CN-02"]
 
     async def _refuse(self, freeze: dict, decision: dict) -> None:
         await close_case(
@@ -265,7 +264,6 @@ class ReleaseCase:
         requests = self.file.actions_of("RELEASE_FREEZE", freeze_id=freeze["freeze_id"])
         last = requests[-1] if requests else None
         if last is not None and (last.result or {}).get("status") == "ACCEPTED":
-            await self._mark_released(freeze["freeze_id"], "The records support the owner's explanation.")
             await close_case(
                 self.file,
                 Outcome.RELEASED,
@@ -274,64 +272,27 @@ class ReleaseCase:
                     _what_was_frozen(freeze),
                     *decision["facts"],
                     decision["because"],
-                    f"{account.bank} released the money under {self._release_documents(account.bank)[0]}.",
+                    f"{account.bank} released the money under {' and '.join(self._release_documents(account.bank))}.",
                 ],
                 evidence=last.request["evidence"],
             )
             return None
         if last is not None and last.result is None and last.error is None:
             return self.run.now + _LOOK_AGAIN
-        everything = {
-            Evidence.ACCOUNT_CHECK: [account.id],
-            Evidence.TRACE: [payment.ref] if payment else [],
-            Evidence.STATEMENT: self.file.statement_evidence(),
+        rules = self.run.rules_of(account.bank)
+        proof = {
+            Evidence.ACCOUNT_CHECK: (account.id,),
+            Evidence.TRACE: (payment.ref,) if payment else (),
+            Evidence.STATEMENT: tuple(self.file.statement_evidence()),
         }
-        needed = self.run.rules_of(account.bank).release_needs if last is None else set(everything)
-        evidence = [ref for kind, ids in everything.items() if kind in needed for ref in ids]
-        if len(requests) >= 2 or self.run.now >= self.run.closing_time:
+        why = " ".join(decision["facts"][:2])
+        planned = plan_release(freeze["freeze_id"], account.id, freeze["amount"], rules, proof, requests, why)
+        if planned is None or self.run.now >= self.run.closing_time:
             await self.file.save(unsure=f"{account.bank} did not accept the release, so the freeze is still there.")
             await self._refuse(freeze, decision)
             return None
-        await self.sender.plan(
-            self.case,
-            f"release {freeze['freeze_id']} #{len(requests) + 1}",
-            {
-                "type": "RELEASE_FREEZE",
-                "freeze_id": freeze["freeze_id"],
-                "reason": " ".join(decision["facts"][:2]),
-                "evidence": evidence,
-            },
-            bank=account.bank,
-            title=f"Asked {account.bank} to release {taka(freeze['amount'])} in {account.id}",
-            detail="The records support the owner's explanation.",
-            evidence=evidence,
-            documents=self._release_documents(account.bank),
-        )
+        await self.sender.send(self.case, planned)
         return self.run.now + _LOOK_AGAIN
-
-    async def _mark_released(self, freeze_id: str, why: str) -> None:
-        """Also in the theft case that placed the freeze, where this is a decision being reversed."""
-        async with self.run.services.db.transaction() as session:
-            freeze = await session.scalar(
-                select(Freeze).where(Freeze.session_id == self.run.session_id, Freeze.freeze_id == freeze_id)
-            )
-            if freeze is None or freeze.status == "RELEASED":
-                return
-            await session.execute(
-                update(Freeze).where(Freeze.id == freeze.id).values(status="RELEASED", ended_at=self.run.now)
-            )
-            if freeze.case_id != self.case.id:
-                minutes = int((self.run.now - freeze.placed_at).total_seconds() // 60)
-                add_step(
-                    session,
-                    self.run,
-                    StepKind.DECISION,
-                    f"Reversed our freeze on {freeze.account_id}",
-                    f"We believed this was stolen money. {why} {taka(freeze.amount)} was locked for {minutes} minutes.",
-                    case_id=freeze.case_id,
-                    evidence=(freeze.account_id,),
-                    about_bank=freeze.bank,
-                )
 
 
 def _regular_income(history, account_id: str, frozen: Payment) -> list[str]:

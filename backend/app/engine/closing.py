@@ -159,6 +159,8 @@ def _for_caller(file: CaseFile, outcome: Outcome, amounts: dict[str, str]) -> st
     """Fixed texts that people checked, so nothing about another person can slip into a reply."""
     earlier = _earlier_payments(file) if outcome == Outcome.REJECTED else 0
     name = "REJECTED_PAID_BEFORE" if earlier else outcome.name
+    if outcome == Outcome.REJECTED and any(freeze.status == "RELEASED" for freeze in file.freezes):
+        name = "REJECTED_GIVEN_BACK"
     return ready_text(name, language_of(file.main_message), count=str(earlier), **amounts)
 
 

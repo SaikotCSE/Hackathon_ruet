@@ -14,11 +14,11 @@ from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
 from app.engine.lessons import find_lessons, theft_features
 from app.engine.links import link_cases, other_trails
-from app.engine.money import MoneyPlan, Proof, plan_account
-from app.engine.reading import Story, read_file
+from app.engine.money import MoneyPlan, Proof, plan_account, plan_release
+from app.engine.reading import Story, read_answer, read_file
 from app.engine.search import Found, claimed_ids, claimed_total, match_payments
 from app.engine.signs import AccountCheck, Nature, check_account, earlier_dealings
-from app.engine.tables import CaseKind, Correction, Statement
+from app.engine.tables import CaseKind, Correction, Freeze, Statement
 from app.engine.timeline import StepKind, taka
 from app.engine.trace import SMALL_PAYMENT, Payment, Trace, follow
 from app.engine.writing import second_opinion
@@ -48,6 +48,7 @@ class TheftCase:
         self.payments: dict[str, tuple[Payment, ...]] = {}
         self.checks: dict[str, AccountCheck] = {}
         self.features: dict[str, dict] = {}
+        self.story = Story.NOT_SAID
 
     async def advance(self) -> datetime | None:
         """Returns the city time to look again, or None when the case is closed."""
@@ -63,6 +64,7 @@ class TheftCase:
         await self._write_down_trace(trace)
         await link_cases(self.file)
         plans = await self._act(trace)
+        await self._give_back([f for f in self.file.live_freezes if not self._is_suspect(f.account_id, trace)])
         await self._set_flags(trace, plans, found, assessments)
         return await self._close_or_wait(trace, plans, stolen)
 
@@ -183,6 +185,7 @@ class TheftCase:
 
     async def _assess_all(self, found: Found) -> dict[str, Assessment]:
         own = set(self._own_accounts())
+        self.story = await self._hear_story()
         results: dict[str, Assessment] = {}
         for payment in found.payments:
             check = await self._check_receiver(payment, found.payments)
@@ -193,7 +196,7 @@ class TheftCase:
             heard = self._has_heard("HOW_IT_HAPPENED", *(["RECIPIENT"] if dealings else []))
             arguments = {
                 "from_own_account": payment.source in own,
-                "story": self._story(),
+                "story": self.story,
                 "receiver": check,
                 "dealings": dealings,
                 "heard_story": heard,
@@ -201,7 +204,7 @@ class TheftCase:
             result = first = assess(payment, **arguments)
             lessons = await self._find_lessons(payment, check, dealings)
             corrected = any(lesson.verdict != result.verdict for lesson in lessons) and result.verdict != Verdict.OPEN
-            unclear = result.verdict == Verdict.OPEN or dealings or self._story() == Story.DISPUTE
+            unclear = result.verdict == Verdict.OPEN or dealings or self.story == Story.DISPUTE
             if corrected or (heard and unclear):
                 opinion = await self._second_opinion(payment, result, check, lessons)
                 result = assess(payment, **arguments, opinion=opinion, corrected=corrected)
@@ -212,7 +215,7 @@ class TheftCase:
 
     async def _find_lessons(self, payment: Payment, check: AccountCheck, dealings: list[Payment]) -> list[Correction]:
         """What officers taught us about cases like this one."""
-        features = self.features[payment.ref] = theft_features(check, dealings, self._story())
+        features = self.features[payment.ref] = theft_features(check, dealings, self.story)
         banks = {self.case.bank, payment.target_bank}
         return await find_lessons(self.run, self.case, CaseKind.THEFT, banks, features)
 
@@ -237,8 +240,19 @@ class TheftCase:
         """Waiting ends shortly before the run does, so a silent caller can't keep a case open."""
         return self.run.now >= self.run.closing_time or all(self.file.is_answered(info) for info in questions)
 
-    def _story(self) -> Story:
-        return Story((self.file.main_message.reading or {}).get("story", Story.NOT_SAID))
+    async def _hear_story(self) -> Story:
+        """What the caller says happened. An answer counts more than the first message, often written in panic."""
+        first = Story((self.file.main_message.reading or {}).get("story", Story.NOT_SAID))
+        answer = self.file.answer("HOW_IT_HAPPENED")
+        if answer is None or not answer.text:
+            return first
+        if answer.reading is None:
+            reading = await read_answer(self.run.services.llm, answer.text, Subject(self.run.session_id, self.case.id))
+            if reading is None:
+                return first
+            await self._save_reading(answer, reading.model_dump(mode="json"))
+        told = Story(answer.reading["story"])
+        return first if told == Story.NOT_SAID else told
 
     async def _check_receiver(self, payment: Payment, reported: list[Payment]) -> AccountCheck:
         arrivals = [p for p in reported if p.target == payment.target]
@@ -337,6 +351,8 @@ class TheftCase:
         verdicts = {result.verdict for result in assessments.values()}
         if Verdict.OPEN in verdicts and run.now < run.closing_time:
             return min(run.now + _LOOK_AGAIN, run.closing_time)
+        if await self._give_back(self.file.live_freezes):
+            return run.now + timedelta(minutes=1)
         refused = next((r for r in assessments.values() if r.verdict == Verdict.NOT_THEFT), None)
         outcome = Outcome.REJECTED if refused or Verdict.OPEN in verdicts else Outcome.SPENT
         await close_case(self.file, outcome, stolen=sum(p.amount for p in found.payments), checks=self.checks)
@@ -439,20 +455,41 @@ class TheftCase:
             )
             plans[account_id] = plan
             for planned in plan.actions:
-                await self.sender.plan(
-                    self.case,
-                    planned.purpose,
-                    planned.request,
-                    bank=planned.bank,
-                    title=planned.title,
-                    detail=planned.detail,
-                    evidence=planned.evidence,
-                    documents=planned.documents,
-                )
+                await self.sender.send(self.case, planned)
             for reason in plan.blocked:
                 await self.file.note_once(StepKind.DECISION, "No freeze request sent", reason, about_bank=holding.bank)
             await self._watch(account_id, holding.remaining)
         return plans
+
+    def _is_suspect(self, account_id: str, trace: Trace) -> bool:
+        check = self.checks.get(account_id)
+        return account_id in trace.holdings and not (check and check.nature == Nature.ORDINARY)
+
+    async def _give_back(self, freezes: list[Freeze]) -> bool:
+        """Undo freezes that we no longer believe in. True while a bank still has to answer."""
+        for freeze in freezes:
+            tries = self.file.actions_of("RELEASE_FREEZE", freeze_id=freeze.freeze_id)
+            if any(action in self.file.waiting_for for action in tries):
+                continue
+            proof = {
+                Evidence.ACCOUNT_CHECK: (freeze.account_id,),
+                Evidence.TRACE: tuple(ref for ref in freeze.evidence if ref.startswith("TX-")),
+                Evidence.STATEMENT: tuple(self.file.statement_evidence()),
+            }
+            why = (
+                "What we learned since then doesn't support a theft, and an honest person's money may not stay frozen."
+            )
+            rules = self.run.rules_of(freeze.bank)
+            planned = plan_release(freeze.freeze_id, freeze.account_id, freeze.amount, rules, proof, tries, why)
+            if planned is None:
+                await self.file.save(
+                    unsure=f"{freeze.bank} refused to release {taka(freeze.amount)} that isn't stolen."
+                )
+            else:
+                await self.sender.send(self.case, planned)
+                return True
+        waiting = any(a.type in ("REQUEST_FREEZE", "RELEASE_FREEZE") for a in self.file.waiting_for)
+        return waiting and self.run.now < self.run.ends_at - timedelta(minutes=2)
 
     async def _watch(self, account_id: str, remaining: int) -> None:
         """Hear about payments out of an account while it still holds stolen money that isn't frozen."""
@@ -515,10 +552,14 @@ class TheftCase:
             reading = await read_file(self.run.services.llm, pdf, Subject(self.run.session_id, self.case.id))
             if reading is None:
                 return None
-            statement.reading = reading.model_dump(mode="json")
-            async with self.run.services.db.transaction() as session:
-                (await session.get_one(Statement, statement.id)).reading = statement.reading
+            await self._save_reading(statement, reading.model_dump(mode="json"))
         return statement.reading
+
+    async def _save_reading(self, statement: Statement, reading: dict) -> None:
+        """Each answer is read by a model once."""
+        statement.reading = reading
+        async with self.run.services.db.transaction() as session:
+            (await session.get_one(Statement, statement.id)).reading = reading
 
     # Finish
 
@@ -546,13 +587,14 @@ class TheftCase:
             await self.file.save(urgent=urgent, unsure=unsure, summary=summary)
 
     def _loose_money(self, trace: Trace) -> int:
-        """Stolen money that an account still holds and no freeze covers."""
+        """Stolen money that an account still holds, and that we neither froze nor gave back."""
         loose = 0
         for account_id, holding in trace.holdings.items():
             check = self.checks.get(account_id)
             if check and check.nature != Nature.ORDINARY:
-                secured = sum(f.amount for f in self.file.live_freezes if f.account_id == account_id)
-                loose += max(0, holding.remaining - secured)
+                given_back = [f for f in self.file.freezes if f.status == "RELEASED"]
+                settled = sum(f.amount for f in self.file.live_freezes + given_back if f.account_id == account_id)
+                loose += max(0, holding.remaining - settled)
         return loose
 
     def _frozen_for_good(self) -> int:

@@ -68,8 +68,9 @@ def plan_account(
         and not action.purpose.startswith("renew")
     ]
     pending = sum(a.request["amount"] for a in requests if a.status in _UNFINISHED)
-    secured = sum(f.amount for f in mine if f.status in ("STARTING", "ACTIVE", "UNDER_REVIEW"))
-    amount = holding.remaining - secured - pending
+    # Money that we gave back was not stolen, so it is never frozen a second time.
+    settled = sum(f.amount for f in mine if f.status in ("STARTING", "ACTIVE", "UNDER_REVIEW", "RELEASED"))
+    amount = holding.remaining - settled - pending
     if account.available is not None:
         # The bank can only freeze what is there and not frozen yet, also by someone else.
         amount = min(amount, account.available - pending)
@@ -77,6 +78,31 @@ def plan_account(
         return plan
     _request_freeze(holding, account, rules, proof, actions, requests, amount, now, plan)
     return plan
+
+
+def plan_release(
+    freeze_id: str,
+    account_id: str,
+    amount: int,
+    rules: BankRules,
+    proof: dict[Evidence, tuple[str, ...]],
+    tries: list[Action],
+    why: str,
+) -> Planned | None:
+    """Give money back. The second try sends all the proof we have, and then we stop asking."""
+    if len(tries) >= 2:
+        return None
+    needed = set(proof) if tries else rules.release_needs
+    evidence = tuple(ref for kind, refs in proof.items() if kind in needed for ref in refs)
+    return Planned(
+        purpose=f"release {freeze_id} #{len(tries) + 1}",
+        request={"type": "RELEASE_FREEZE", "freeze_id": freeze_id, "reason": why, "evidence": list(evidence)},
+        bank=rules.bank_id,
+        title=f"Asked {rules.bank_id} to release {taka(amount)} in {account_id}",
+        detail=why,
+        evidence=evidence,
+        documents=(*rules.release_documents, "CN-02", "CN-03"),
+    )
 
 
 def _request_freeze(

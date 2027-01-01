@@ -50,9 +50,7 @@ async def apply_result(session: AsyncSession, run: Run, action: Action) -> None:
         case "CONFIRM_FREEZE":
             await _confirm_answer(session, run, action, result)
         case "RELEASE_FREEZE":
-            accepted = result["status"] == "ACCEPTED"
-            title = f"{action.bank} released the money" if accepted else f"{action.bank} did not release the money"
-            _bank_says(session, run, action, title, "" if accepted else _reason(result))
+            await _release_answer(session, run, action, result)
         case "ESCALATE":
             approved = result["status"] == "APPROVED"
             amount = taka(action.request["amount"])
@@ -186,6 +184,34 @@ async def _confirm_answer(session: AsyncSession, run: Run, action: Action, resul
         if result.get("reason") == "FREEZE_ENDED":
             freeze.status, freeze.ended_at = "LAPSED", action.finished_at
     _bank_says(session, run, action, title, detail, documents=(action.request["basis"],))
+
+
+async def _release_answer(session: AsyncSession, run: Run, action: Action, result: dict) -> None:
+    if result["status"] != "ACCEPTED":
+        _bank_says(session, run, action, f"{action.bank} did not release the money", _reason(result))
+        return
+    freeze = await session.scalar(
+        select(Freeze).where(Freeze.session_id == run.session_id, Freeze.freeze_id == action.request["freeze_id"])
+    )
+    _bank_says(session, run, action, f"{action.bank} released the money", "")
+    if freeze is None or freeze.status == "RELEASED":
+        return
+    freeze.status, freeze.ended_at = "RELEASED", action.finished_at
+    if freeze.earlier_shift:
+        return
+    minutes = int((action.finished_at - freeze.placed_at).total_seconds() // 60)
+    add_step(
+        session,
+        run,
+        StepKind.DECISION,
+        f"Reversed our freeze on {freeze.account_id}",
+        f"We had believed that this was stolen money. {action.request['reason']} "
+        f"{taka(freeze.amount)} was locked for {minutes} minutes.",
+        case_id=freeze.case_id,
+        evidence=(freeze.account_id,),
+        documents=("CN-03",),
+        about_bank=freeze.bank,
+    )
 
 
 def _reason(result: dict) -> str:

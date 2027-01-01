@@ -129,6 +129,11 @@ class BankRules(BaseModel):
                 return set(doc.release_needs)
         return {Evidence.ACCOUNT_CHECK, Evidence.STATEMENT, Evidence.TRACE}
 
+    @property
+    def release_documents(self) -> list[str]:
+        """The bank's own document about releases, if it has one."""
+        return [doc.id for doc in self.documents if doc.release_needs is not None][:1]
+
     def ordinary_range(self, account_type: str, on: date) -> ActivityRange | None:
         for doc in self.documents:
             for entry in doc.ordinary_activity:

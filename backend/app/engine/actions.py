@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.city.client import CityError, DidNotHappen, OutcomeUnknown
 from app.city.tables import Event
+from app.engine.money import Planned
 from app.engine.run import Run
 from app.engine.tables import Action, ActionStatus, Case
 from app.engine.timeline import StepKind, add_step
@@ -58,6 +59,18 @@ class ActionSender:
             add_step(session, self._run, kind, title, case_id=case.id, about_bank=bank, **step)
         self._deliver_in_background(action_id)
         return True
+
+    async def send(self, case: Case, planned: Planned) -> bool:
+        return await self.plan(
+            case,
+            planned.purpose,
+            planned.request,
+            bank=planned.bank,
+            title=planned.title,
+            detail=planned.detail,
+            evidence=planned.evidence,
+            documents=planned.documents,
+        )
 
     async def resume(self) -> None:
         """After a restart: send what was never sent, and check on what never answered."""

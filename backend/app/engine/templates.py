@@ -77,6 +77,17 @@ _TEXTS: dict[str, dict[Language, str]] = {
         B: "আপনার অভিযোগ আমরা ব্যাংকের রেকর্ডের সঙ্গে মিলিয়েছি। রেকর্ডে চুরির প্রমাণ নেই, তাই কারও টাকা ফ্রিজ করা হয়নি। "
         "কেনাকাটা নিয়ে সমস্যা হলে বিক্রেতা বা ব্যাংকের অভিযোগ ডেস্কে কথা বলুন। নতুন প্রমাণ থাকলে আবার লিখুন।",
     },
+    "REJECTED_GIVEN_BACK": {
+        E: "We checked your report against the bank's records. At first we froze the money, but your answers and the "
+        "records don't show a theft, so we had to release it. If this is about goods or a service, please speak to the "
+        "seller or use the bank's complaint desk. If you have new proof, write to us again.",
+        L: "Apnar obhijog amra bank er record er sathe miliyechi. Prothome taka freeze kora hoyechilo, kintu apnar uttor "
+        "ar record e churir proman nei, tai taka chere dite hoyeche. Kena-kata niye shomossha hole bikretar sathe ba "
+        "bank er complaint desk e kotha bolun. Notun proman thakle abar likhun.",
+        B: "আপনার অভিযোগ আমরা ব্যাংকের রেকর্ডের সঙ্গে মিলিয়েছি। প্রথমে টাকা ফ্রিজ করা হয়েছিল, কিন্তু আপনার উত্তর ও রেকর্ডে "
+        "চুরির প্রমাণ নেই, তাই টাকা ছেড়ে দিতে হয়েছে। কেনাকাটা নিয়ে সমস্যা হলে বিক্রেতা বা ব্যাংকের অভিযোগ ডেস্কে কথা বলুন। "
+        "নতুন প্রমাণ থাকলে আবার লিখুন।",
+    },
     "NOT_FOUND": {
         E: "We looked through your accounts and couldn't find the payment you describe. Please check the amount, the time "
         "or the transaction id, and write to us again. Don't share any code or PIN.",
