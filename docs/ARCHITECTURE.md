@@ -265,7 +265,8 @@ locked. Money that we gave back is never frozen a second time.
 **Officers can teach the service.** An officer marks a decision as wrong and says why. We save the circumstances of the
 case, never names, accounts or amounts. In a later case with the same circumstances the service asks for a second
 opinion with that correction in hand, and the case page quotes it. A correction can stop a freeze. It can't start one
-that the records don't support, so a careless correction does no harm to a customer.
+that the records don't support, so a careless correction does no harm to a customer. And if we still decide against the
+officer, the case is marked as unsure, so that somebody looks at it.
 
 ## 8. Who may see what
 
@@ -317,13 +318,14 @@ unsure about. It is written in the same transaction as the change it describes, 
 Every call is saved with its tokens, and its cost is worked out from Google's list prices, also while we use the free
 plan. Each case page shows one number, and the admin page the total.
 
-A typical case uses three to five short calls and costs **$0.001 to $0.006**. What keeps it low:
+A typical case uses two or three short calls and costs about **$0.001**. The dearest one in our last practice runs cost
+$0.003, and a whole run with nine cases and three other messages about $0.012. What keeps it low:
 
 - The documents are never sent whole. Freezing rules are data, and a question gets only the few documents whose titles
   fit it.
 - Each message, answer and PDF is read once, and the result is saved.
 - A second opinion is asked only when the signs point both ways.
-- Customer replies are fixed texts and cost nothing.
+- Replies about cases and reports to banks are put together by code and cost nothing.
 
 Models are tried from the most capable down: 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite. On the free plan the
 strongest ones are often overloaded, so most reading was done by 3.5 Flash-Lite in 1 to 4 seconds. When a model's daily

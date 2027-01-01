@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
+from app.engine.assess import AGAINST_A_CORRECTION
 from app.engine.casefile import LIVE, CaseFile
 from app.engine.closing import Outcome, close_case
 from app.engine.lessons import find_lessons, release_features
@@ -148,6 +149,8 @@ class ReleaseCase:
             unsure = (
                 "The records neither prove nor disprove the caller's story. Proof from the sender could change this."
             )
+        if any((lesson.verdict == "release") != release for lesson in lessons):
+            unsure = f"{unsure or ''} {AGAINST_A_CORRECTION}".strip()
         decision = {"release": release, "facts": facts, "because": check.because if check else "", "unsure": unsure}
         async with self.run.services.db.transaction() as session:
             ref = payment.ref if payment else None
@@ -176,7 +179,7 @@ class ReleaseCase:
             effect = (
                 "With it, we changed our decision."
                 if first != final
-                else "We looked again with it in mind, and the records still support our decision."
+                else "We looked again with it in mind. The records still support our decision."
             )
             await self.file.note_once(
                 StepKind.LESSON,

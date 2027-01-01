@@ -222,7 +222,9 @@ def _look_after(
     if freeze.status not in ("ACTIVE", "STARTING", "UNDER_REVIEW") or (freeze.kind == "PERMANENT" and not under_review):
         return
     confirms = [a for a in actions if a.type == "CONFIRM_FREEZE" and a.request["freeze_id"] == freeze.freeze_id]
-    if any(a.status in _UNFINISHED for a in confirms):
+    # A bank that confirms a freeze first would take a renewal that arrives later for a second freeze.
+    renewals = [a for a in actions if a.purpose.startswith(f"renew {freeze.freeze_id} ")]
+    if any(a.status in _UNFINISHED for a in confirms + renewals):
         return
     choice = rules.choose_freeze(freeze.amount, set(Evidence))
     own_rule = rules.freeze_rule(freeze.basis)

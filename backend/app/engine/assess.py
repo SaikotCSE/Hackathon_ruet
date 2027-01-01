@@ -11,6 +11,8 @@ from app.engine.signs import AccountCheck, Nature
 from app.engine.timeline import taka
 from app.engine.trace import Payment
 
+AGAINST_A_CORRECTION = "We decided against an officer's correction of a similar case, so please look at this one."
+
 
 class Verdict(StrEnum):
     THEFT = "theft"
@@ -79,6 +81,11 @@ def assess(
     return result
 
 
+def against_a_correction(result: Assessment) -> Assessment:
+    """We may decide against what an officer taught us, but never quietly."""
+    return replace(result, unsure=f"{result.unsure or ''} {AGAINST_A_CORRECTION}".strip())
+
+
 def _weigh(
     payment: Payment,
     *,
@@ -111,9 +118,8 @@ def _weigh(
             return Assessment(Verdict.THEFT, conditions, "The caller had paid this account before.")
         if warning and theft_story and opinion is None:
             return Assessment(Verdict.OPEN, conditions, "The records point both ways.")
-        # A correction can't turn this into theft: the records still say otherwise.
-        unsure = "An officer corrected a similar decision, but these records contradict the caller."
-        return Assessment(Verdict.NOT_THEFT, conditions, unsure if corrected else None)
+        # An officer's correction can't turn this into theft either: the records still say otherwise.
+        return Assessment(Verdict.NOT_THEFT, conditions)
 
     if theft_story is False:
         if warning and opinion == Opinion.THEFT:

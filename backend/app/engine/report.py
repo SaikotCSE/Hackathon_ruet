@@ -23,7 +23,7 @@ _NEXT_STEP = {
 
 
 def write_report(file: CaseFile, outcome: str, trace: Trace | None, reasons: list[str]) -> str:
-    lines = [f"Outcome: {outcome.replace('_', ' ')}."]
+    lines = [f"Outcome: {outcome.replace('_', ' ').capitalize()}."]
     lines += [_claim(message) for message in file.messages]
     lines += [_judgement(ref, verdict) for ref, verdict in file.case.facts.get("verdicts", {}).items()]
     if reasons:

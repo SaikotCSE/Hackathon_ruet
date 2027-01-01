@@ -10,7 +10,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+    # Values are pasted into web forms, so a space or a line break at the end must not break a key.
+    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore", str_strip_whitespace=True)
 
     # Byte City: the only two values that differ between Test Runner and Evaluator.
     city_url: str = "http://localhost:12027"
@@ -36,6 +37,12 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 720
     # Set by Render. Shown in the admin panel, so anyone can check which commit is running.
     render_git_commit: str = "local"
+
+    @field_validator("city_url")
+    @classmethod
+    def without_last_slash(cls, url: str) -> str:
+        """The address names the server that a run belongs to, so it must always look the same."""
+        return url.rstrip("/")
 
     @field_validator("database_url")
     @classmethod

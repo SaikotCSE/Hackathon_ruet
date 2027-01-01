@@ -8,6 +8,7 @@ interface Correction {
   id: number;
   case_id: number;
   city_case_id: string;
+  run: string;
   should_be: string;
   why: string;
   at: string;
@@ -43,7 +44,7 @@ export function Corrections() {
         <Card
           key={correction.id}
           title={<Link to={`/cases/${correction.case_id}`}>Case {correction.city_case_id}</Link>}
-          note={longTime(correction.at)}
+          note={`${correction.run}, corrected on ${longTime(correction.at)}`}
           aside={
             <button className="danger" onClick={() => withdraw.mutate(correction.id)} disabled={withdraw.isPending}>
               Withdraw

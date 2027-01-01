@@ -15,7 +15,8 @@ from app.portal.visibility import WHY, Eyes, Place, eyes_of, place_of
 
 router = APIRouter(prefix="/api", tags=["cases"])
 
-_LOCAL = {"localhost", "127.0.0.1", "host.docker.internal"}
+# Where a Test Runner can be: on our own computer, or there behind a temporary tunnel.
+_LOCAL = ("localhost", "127.0.0.1", "host.docker.internal", ".trycloudflare.com", ".ngrok-free.app", ".loca.lt")
 
 
 async def inside(viewer: SignedIn) -> Viewer:
@@ -29,7 +30,7 @@ Inside = Annotated[Viewer, Depends(inside)]
 
 
 def server_name(url: str) -> str:
-    return "Test Runner" if urlsplit(url).hostname in _LOCAL else "Evaluator"
+    return "Test Runner" if (urlsplit(url).hostname or "").endswith(_LOCAL) else "Evaluator"
 
 
 @router.get("/runs")

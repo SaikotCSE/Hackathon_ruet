@@ -103,6 +103,17 @@ def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes
     assert (confirm["type"], confirm["evidence"]) == ("CONFIRM_FREEZE", ["TX-1", "F-1"])
 
 
+def test_a_confirmation_waits_for_a_renewal_that_is_on_its_way():
+    freeze = frozen("NB-0009", 60_000, "NB-C14", "TEMPORARY")
+    renewal = plan("NB-0009", 60_000, freezes=[freeze], at=21).actions[0]
+    everything = {"freezes": [freeze], "proof": Proof(statement=("ST-1",), police_report=("F-1",))}
+    on_its_way = sent(renewal.request, purpose=renewal.purpose)
+    assert plan("NB-0009", 60_000, actions=[on_its_way], at=22, **everything).actions == []
+    answered = sent(renewal.request, {"status": "ACCEPTED", "freeze_id": "FZ-1"}, renewal.purpose)
+    confirm = plan("NB-0009", 60_000, actions=[answered], at=28, **everything).actions[0]
+    assert confirm.request["type"] == "CONFIRM_FREEZE"
+
+
 def test_a_freeze_under_review_is_confirmed_under_the_new_document():
     freeze = frozen("DW-0009", 30_000, "DW-C11", status="UNDER_REVIEW")
     theft = paid("TX-1", VICTIM, "DW-0009", 30_000, 0)

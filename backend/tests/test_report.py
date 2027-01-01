@@ -39,7 +39,7 @@ def test_a_report_has_one_line_for_each_thing_an_officer_needs():
     lines = dict(
         line.split(": ", 1) for line in write_report(case_file(verdicts=verdicts), "partial", trace, []).split("\n")
     )
-    assert lines["Outcome"] == "partial."
+    assert lines["Outcome"] == "Partial."
     assert lines["Claim at 22:05 by someone else"] == "The customer reports a theft from a relative."
     assert "We judged it as theft. The caller had never paid this account before." in lines["Decision"]
     assert f"30,000 Tk went from {MULE} to {SECOND_MULE}" in lines["Trail"]

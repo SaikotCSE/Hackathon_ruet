@@ -1,6 +1,6 @@
 import pytest
 
-from app.engine.assess import Opinion, Verdict, assess
+from app.engine.assess import AGAINST_A_CORRECTION, Opinion, Verdict, against_a_correction, assess
 from app.engine.reading import Story
 from app.engine.signs import Nature
 from tests.people import MULE, VICTIM, checked, paid
@@ -66,4 +66,11 @@ def test_an_officers_correction_can_stop_a_freeze_but_not_start_one():
     assert judge(opinion=Opinion.NOT_THEFT, corrected=True).verdict == Verdict.NOT_THEFT
     known_shop = judge(Nature.UNCLEAR, dealings=EARLIER, opinion=Opinion.THEFT, corrected=True)
     assert known_shop.verdict == Verdict.NOT_THEFT
-    assert "correct" in known_shop.unsure
+
+
+def test_deciding_against_an_officers_correction_is_never_done_quietly():
+    sure = judge(opinion=Opinion.CANNOT_TELL, corrected=True)
+    assert (sure.verdict, sure.unsure) == (Verdict.THEFT, None)
+    assert against_a_correction(sure).unsure == AGAINST_A_CORRECTION
+    doubtful = judge(Nature.UNCLEAR, opinion=Opinion.THEFT)
+    assert against_a_correction(doubtful).unsure == f"{doubtful.unsure} {AGAINST_A_CORRECTION}"

@@ -4,8 +4,10 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.city.tables import RunSession
 from app.engine.tables import Case, CaseKind, Correction, Freeze
 from app.portal.access import Db, Officer
+from app.portal.case_routes import server_name
 from app.portal.visibility import place_of
 
 router = APIRouter(prefix="/api/bank", tags=["corrections"])
@@ -52,8 +54,9 @@ def opposite_decision(case: Case) -> str | None:
 async def list_corrections(officer: Officer, db: Db) -> list[dict]:
     async with db.transaction() as session:
         rows = await session.execute(
-            select(Correction, Case)
+            select(Correction, Case, RunSession)
             .join(Case, Case.id == Correction.case_id)
+            .join(RunSession, RunSession.id == Case.session_id)
             .where(Correction.bank_id == officer.bank_id)
             .order_by(Correction.id.desc())
         )
@@ -62,11 +65,12 @@ async def list_corrections(officer: Officer, db: Db) -> list[dict]:
                 "id": correction.id,
                 "case_id": case.id,
                 "city_case_id": case.city_case_id,
+                "run": f"{server_name(run.server)} {run.run_id}",
                 "should_be": correction.verdict,
                 "why": correction.lesson,
                 "at": correction.created_at,
             }
-            for correction, case in rows
+            for correction, case, run in rows
         ]
 
 

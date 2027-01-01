@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
-from app.engine.assess import Assessment, Opinion, Verdict, assess
+from app.engine.assess import Assessment, Opinion, Verdict, against_a_correction, assess
 from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
 from app.engine.lessons import find_lessons, theft_features
@@ -208,6 +208,8 @@ class TheftCase:
             if corrected or (heard and unclear):
                 opinion = await self._second_opinion(payment, result, check, lessons)
                 result = assess(payment, **arguments, opinion=opinion, corrected=corrected)
+                if corrected and result.verdict == first.verdict:
+                    result = against_a_correction(result)
             await self._write_down_lessons(payment, lessons, first, result)
             results[payment.ref] = result
         await self._write_down_decision(found.payments, results)
@@ -226,7 +228,7 @@ class TheftCase:
             effect = (
                 f"With it, our decision changed from {first.verdict} to {final.verdict}."
                 if first.verdict != final.verdict
-                else "We looked again with it in mind, and the records still support our decision."
+                else "We looked again with it in mind. The records still support our decision."
             )
             await self.file.note_once(
                 StepKind.LESSON,
