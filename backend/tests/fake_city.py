@@ -13,7 +13,7 @@ from app.city.client import CityError
 from app.city.records import bank_of
 from app.db import utc_now
 from app.engine.trace import CASH, Payment
-from tests.people import START, account
+from tests.people import SHOP, START, account
 
 MINUTE = 0.2  # real seconds for one city minute
 LENGTH = 16  # city minutes in one run
@@ -133,7 +133,7 @@ class FakeCity:
         return {"ref": ref, "at": payment.at.isoformat(), "amount": payment.amount, "memo": payment.memo, **sides}
 
     async def account(self, run: str, account_id: str) -> dict:
-        known = account(account_id)
+        known = account(account_id, "BUSINESS", usual=400_000) if account_id == SHOP else account(account_id)
         months = [{"month": m.month, "in": m.received, "out": m.sent, "count": m.count} for m in known.months]
         sim = self.new_sims.get(account_id)
         facts = {"owner": known.owner, "customer_id": "C-0", "phone": None, "balance": BALANCE}
