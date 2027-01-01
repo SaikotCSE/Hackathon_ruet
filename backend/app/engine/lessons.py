@@ -13,6 +13,7 @@ from app.engine.tables import Case, CaseKind, Correction
 from app.engine.trace import Payment
 
 _SHARED_SIGNS = 0.5
+_THEFT_STORIES = (Story.UNAUTHORISED, Story.TRICKED)
 
 
 def theft_features(check: AccountCheck, dealings: list[Payment], story: Story) -> dict:
@@ -20,7 +21,8 @@ def theft_features(check: AccountCheck, dealings: list[Payment], story: Story) -
     return {
         "receiver": check.nature,
         "knew_receiver": bool(dealings),
-        "story": story,
+        # A model calls the same words "tricked" in one run and "not by me" in the next. Both are theft.
+        "story": "THEFT" if story in _THEFT_STORIES else story,
         "signs": sorted({sign.code for sign in check.signs}),
     }
 

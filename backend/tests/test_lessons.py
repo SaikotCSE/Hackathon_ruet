@@ -20,6 +20,11 @@ def test_another_story_or_an_earlier_relationship_makes_it_a_different_situation
     assert not is_similar(features(), features(nature=Nature.UNCLEAR))
 
 
+def test_both_names_for_a_theft_story_are_the_same_situation():
+    assert is_similar(features(story=Story.TRICKED), features(story=Story.UNAUTHORISED))
+    assert not is_similar(features(story=Story.UNAUTHORISED), features(story=Story.NOT_SAID))
+
+
 def test_at_least_half_of_the_signs_must_agree():
     assert is_similar(features(signs=("a", "b")), features(signs=("a",)))
     assert not is_similar(features(signs=("a", "b", "c")), features(signs=("a",)))
