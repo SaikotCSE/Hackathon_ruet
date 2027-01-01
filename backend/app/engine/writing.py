@@ -6,7 +6,7 @@ from enum import StrEnum
 from pydantic import BaseModel, Field
 
 from app.engine.assess import Opinion
-from app.engine.reading import ACCOUNT_ID
+from app.engine.reading import ACCOUNT_ID, amounts_in
 from app.llm.gemini import Prompt
 from app.llm.recorder import Llm, Subject
 from app.llm.router import CAREFUL
@@ -76,13 +76,14 @@ def says_too_much(text: str, allowed_facts: list[str], own_accounts: set[str], p
         return True
     if any(name and name.lower() in text.lower() for name in private_names):
         return True
-    known = {number.replace(",", "") for number in re.findall(r"\d[\d,]{3,}", " ".join(allowed_facts))}
-    amounts = {number.replace(",", "") for number in re.findall(r"\d[\d,]{3,}", _in_english_digits(text))}
-    return bool(amounts - known)
+    facts = " ".join(allowed_facts)
+    # A document may say "৫০,০০০" or "50 thousand" where the answer says "50,000".
+    return bool(_long_numbers(text) - _long_numbers(facts) - set(amounts_in(facts)))
 
 
-def _in_english_digits(text: str) -> str:
-    return text.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+def _long_numbers(text: str) -> set[int]:
+    """Numbers of four digits and more, in Bangla or English digits."""
+    return {int(number.replace(",", "")) for number in re.findall(r"\d[\d,]{3,}", text)}
 
 
 def _corrections(lessons: list[str] | None) -> str:

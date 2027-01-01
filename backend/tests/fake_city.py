@@ -22,6 +22,11 @@ BALANCE = 900_000  # of every account
 CODE = "482913"  # what every phone receives
 
 
+def pdf(file_id: str) -> dict:
+    """A file as the city announces it."""
+    return {"id": file_id, "url": f"/files/{file_id}", "name": "scan.pdf", "content_type": "application/pdf"}
+
+
 class FakeCity:
     def __init__(self, url: str, payments: list[Payment], answers: dict) -> None:
         """`answers` has what callers say, by what they are asked, or by message and what they are asked."""
@@ -36,6 +41,8 @@ class FakeCity:
         self.deliver: Callable[[dict], Awaitable] | None = None
         self.trouble: list[CityError] = []
         self.new_sims: dict[str, datetime] = {}
+        # Files that come with an answer, by what was asked.
+        self.attached: dict[str, list[dict]] = {}
         self._actions: dict[str, dict] = {}
         self._by_key: dict[str, str] = {}
         self._cases: dict[str, list[str]] = {}
@@ -69,11 +76,17 @@ class FakeCity:
         )
         self._later(LENGTH, self.emit("RUN_ENDED"))
 
-    async def write(self, message_id: str, bank: str, account_id: str, text: str, ref: str | None) -> None:
+    async def write(
+        self, message_id: str, bank: str, account_id: str, text: str, ref: str | None, files: tuple[dict, ...] = ()
+    ) -> None:
         customer = {"id": f"C-{account_id}", "name": "Invented Person", "accounts": [account_id]}
-        await self.emit(
-            "MESSAGE", id=message_id, bank=bank, customer=customer, text=text, transfer_ref=ref, attachments=[]
-        )
+        facts = {"bank": bank, "customer": customer, "text": text, "transfer_ref": ref, "attachments": list(files)}
+        await self.emit("MESSAGE", id=message_id, **facts)
+
+    def freeze_earlier(self, account_id: str, amount: int) -> None:
+        """A freeze from before the run."""
+        facts = {"account_id": account_id, "amount": amount, "basis": None, "kind": "PERMANENT", "status": "ACTIVE"}
+        self._freezes["FZ-OLD"] = {"freeze_id": "FZ-OLD", **facts}
 
     async def emit(self, kind: str, **payload) -> None:
         event = {"run_id": "R-1", "n": len(self.events) + 1, "kind": kind, "at": self.now().isoformat(), **payload}
@@ -161,6 +174,9 @@ class FakeCity:
 
     async def add_message(self, run: str, case_id: str, message_id: str) -> None: ...
 
+    async def file(self, url: str, run: str) -> bytes:
+        return url.encode()
+
     async def reply(self, run: str, message_id: str, text: str) -> None:
         self.replies[message_id] = text
 
@@ -201,7 +217,13 @@ class FakeCity:
     def _result_of(self, request: dict) -> dict:
         match request["type"]:
             case "ASK_CALLER" if text := self._answer(request):
-                return {"status": "AVAILABLE", "evidence_id": f"ST-{request['info']}", "text": text, "attachments": []}
+                files = self.attached.get(request["info"], [])
+                return {
+                    "status": "AVAILABLE",
+                    "evidence_id": f"ST-{request['info']}",
+                    "text": text,
+                    "attachments": files,
+                }
             case "ASK_CALLER":
                 return {"status": "NONE"}
             case "REQUEST_FREEZE":
@@ -216,17 +238,23 @@ class FakeCity:
                 return {"phone": "01XXX-000000", "code": CODE}
             case "LIST_REQUESTS":
                 done = [a for a in self._actions.values() if a["type"] == "REQUEST_FREEZE"]
-                listed = [{"sent_at": a["started_at"], **a["request"]} for a in done]
-                return {"requests": listed}
+                # The bank writes down the time by its own clock, so the minute can differ.
+                later = timedelta(seconds=50)
+                sent = [(datetime.fromisoformat(a["started_at"]) + later).isoformat() for a in done]
+                return {"requests": [{"sent_at": at, **a["request"]} for at, a in zip(sent, done, strict=True)]}
             case _:
                 return {"ends_at": (self.now() + timedelta(minutes=30)).isoformat()}
 
 
 class FakeLlm:
-    """Gives a fixed answer for each purpose, and None for the others, as when no model is available."""
+    """Gives a fixed answer for each purpose, and None for the others, as when no model is available.
 
-    def __init__(self, **answers: BaseModel) -> None:
+    A function instead of an answer gets the text that the model would read.
+    """
+
+    def __init__(self, **answers: BaseModel | Callable[[str], BaseModel]) -> None:
         self.answers = answers
 
     async def ask(self, purpose: str, prompt, schema, pace, subject, *, is_decision: bool = False):
-        return self.answers.get(purpose.replace(" ", "_"))
+        answer = self.answers.get(purpose.replace(" ", "_"))
+        return answer(prompt.content) if callable(answer) else answer

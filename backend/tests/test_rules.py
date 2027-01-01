@@ -59,9 +59,10 @@ def test_night_desk_opens_at_half_past_eleven(book):
 
 
 def test_semester_circular_raises_the_student_range_until_it_ends(book):
-    assert book.for_bank("NEON", TONIGHT).ordinary_range("STUDENT", TONIGHT).monthly_received == 60_000
     february = date(2027, 2, 1)
-    assert book.for_bank("NEON", february).ordinary_range("STUDENT", february).monthly_received == 20_000
+    for day, expected in ((TONIGHT, [60_000, 20_000]), (february, [20_000])):
+        ranges = book.for_bank("NEON", day).ordinary_ranges("STUDENT", day)
+        assert [entry.monthly_received for entry in ranges] == expected
 
 
 def test_a_change_during_a_run_leaves_the_base_book_alone(book):

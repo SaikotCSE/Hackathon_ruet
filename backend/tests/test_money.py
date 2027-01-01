@@ -14,11 +14,12 @@ from tests.people import START, VICTIM, account, minute, paid
 STORY = Proof(statement=("ST-1",))
 
 
-def plan(holder, amount, *, proof=STORY, actions=(), freezes=(), at=5.0, balance=900_000):
+def plan(holder, amount, *, proof=STORY, actions=(), freezes=(), at=5.0, balance=900_000, spent=(), book=None):
     theft = paid("TX-1", VICTIM, holder, amount, 0)
-    holding = follow([theft], {holder: []}).holdings[holder]
+    everyday = [paid(f"TX-5{n}", holder, "DW-0777", small, n + 1) for n, small in enumerate(spent)]
+    holding = follow([theft], {holder: everyday}).holdings[holder]
     record = account(holder, balance=balance)
-    rules = base_rules().for_bank(record.bank, START.date())
+    rules = (book or base_rules()).for_bank(record.bank, START.date())
     return plan_account(holding, record, rules, proof, list(actions), list(freezes), minute(at))
 
 
@@ -85,11 +86,22 @@ def test_we_never_ask_for_more_than_is_still_there():
     assert plan("DW-0009", 40_000, balance=300).actions == []
 
 
-def test_a_refused_request_is_not_sent_again_unchanged():
-    request = plan("SK-0009", 10_000).actions[0].request
-    refused = sent(request, {"status": "REJECTED", "reason": "EVIDENCE_MISSING"})
-    result = plan("SK-0009", 10_000, actions=[refused])
+def test_a_bank_that_misses_proof_gets_all_we_have_once_and_never_the_same_request_twice():
+    refusal = {"status": "REJECTED", "reason": "EVIDENCE_MISSING"}
+    first = plan("SK-0009", 10_000).actions[0].request
+    second = plan("SK-0009", 10_000, actions=[sent(first, refusal)]).actions[0].request
+    assert (first["evidence"], second["evidence"]) == (["TX-1", "ST-1"], ["TX-1", "SK-0009", "ST-1"])
+    result = plan("SK-0009", 10_000, actions=[sent(first, refusal), sent(second, refusal)])
     assert (result.actions, len(result.blocked)) == ([], 1)
+
+
+def test_a_bank_that_hides_balances_is_asked_for_less_when_there_is_too_little():
+    refusal, actions, amounts = {"status": "REJECTED", "reason": "INSUFFICIENT_BALANCE"}, [], []
+    for _ in range(3):
+        hidden = plan("SK-0009", 35_000, balance=None, spent=(400, 300), actions=actions)
+        amounts.append(hidden.actions[0].request["amount"])
+        actions.append(sent(hidden.actions[0].request, refusal))
+    assert amounts == [35_000, 34_300, 17_150]
 
 
 def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes():
@@ -101,6 +113,15 @@ def test_a_temporary_freeze_is_renewed_early_and_confirmed_when_the_report_comes
     with_report = Proof(statement=("ST-1",), police_report=("F-1",))
     confirm = plan("NB-0009", 60_000, freezes=[freeze], proof=with_report, at=15).actions[0].request
     assert (confirm["type"], confirm["evidence"]) == ("CONFIRM_FREEZE", ["TX-1", "F-1"])
+
+
+def test_a_freeze_whose_circular_was_replaced_is_renewed_under_the_new_one():
+    old = next(doc for doc in base_rules().documents if doc.id == "NB-C14")
+    book = base_rules().with_change("NB-C14", old.model_copy(update={"id": "XX-C1", "replaces": "NB-C14"}))
+    freeze = frozen("NB-0009", 60_000, "NB-C14", "TEMPORARY")
+    [renewal] = plan("NB-0009", 60_000, freezes=[freeze], at=21, book=book).actions
+    assert renewal.purpose.startswith("renew")
+    assert (renewal.request["basis"], renewal.documents) == ("XX-C1", ("XX-C1",))
 
 
 def test_a_confirmation_waits_for_a_renewal_that_is_on_its_way():

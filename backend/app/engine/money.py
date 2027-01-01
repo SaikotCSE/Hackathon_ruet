@@ -76,6 +76,8 @@ def plan_account(
     if account.available is not None:
         # The bank can only freeze what is there and not frozen yet, also by someone else.
         amount = min(amount, account.available - pending)
+    else:
+        amount = _less_after_refusals(amount, holding.small_spending, _refusals(requests, "INSUFFICIENT_BALANCE"))
     if amount < SMALL_PAYMENT or len(requests) >= _MAX_REQUESTS_PER_ACCOUNT:
         return plan
     _request_freeze(holding, account, rules, proof, actions, requests, amount, now, plan)
@@ -142,13 +144,15 @@ def _request_freeze(
         return
     limit = choice.rule.max_per_request
     part = min(amount, limit) if limit else amount
-    needed = choice.rule.proof_for(part)
+    # A bank knows its rules better than we do. After such a refusal we send all the proof we have, or ask for less.
+    needed = have if _refusals(requests, "EVIDENCE_MISSING") else choice.rule.proof_for(part)
+    part //= 2 ** _refusals(requests, "OVER_LIMIT")
     evidence = [ref for kind in Evidence if kind in needed for ref in evidence_by_kind[kind]]
     channel = rules.channel(now)
     if refused and refused[-1].result.get("reason") == "WRONG_CHANNEL":
         # The bank knows its own desk hours better than we do.
         channel = None if "channel" in refused[-1].request else "NIGHT"
-    request = _freeze_request(account, part, choice.basis, evidence, channel)
+    request = _freeze_request(account.id, part, choice.basis, evidence, channel)
     if same := next((a for a in refused if a.request == request), None):
         plan.blocked.append(f"{account.bank} refused this same request ({same.result.get('reason')}).")
         return
@@ -164,6 +168,18 @@ def _request_freeze(
             documents=(choice.basis,),
         )
     )
+
+
+def _refusals(requests: list[Action], reason: str) -> int:
+    return sum((request.result or {}).get("reason") == reason for request in requests)
+
+
+def _less_after_refusals(amount: int, small_spending: int, refusals: int) -> int:
+    """Some banks don't show balances, and say only that there is less than we asked for. First we take off the
+    everyday payments that we saw, and then we ask for half."""
+    if refusals and small_spending:
+        amount, refusals = amount - small_spending, refusals - 1
+    return amount // 2**refusals
 
 
 def _get_missing(
@@ -196,10 +212,10 @@ def _get_missing(
     )
 
 
-def _freeze_request(account: AccountRecord, amount: int, basis: str, evidence: list[str], channel: str | None) -> dict:
+def _freeze_request(account_id: str, amount: int, basis: str, evidence: list[str], channel: str | None) -> dict:
     request = {
         "type": "REQUEST_FREEZE",
-        "account_id": account.id,
+        "account_id": account_id,
         "amount": amount,
         "basis": basis,
         "evidence": evidence,
@@ -235,12 +251,13 @@ def _look_after(
     renewals = [a for a in actions if a.purpose.startswith(f"renew {freeze.freeze_id} ")]
     if any(a.status in _UNFINISHED for a in confirms + renewals):
         return
-    choice = rules.choose_freeze(freeze.amount, set(Evidence))
-    own_rule = rules.freeze_rule(freeze.basis)
-    basis, rule = (freeze.basis, own_rule) if own_rule else (choice.basis, choice.rule) if choice else (None, None)
-    if rule is None:
+    current = rules.rule_behind(freeze.basis)
+    if current is None and (choice := rules.choose_freeze(freeze.amount, set(Evidence))):
+        current = choice.basis, choice.rule
+    if current is None:
         plan.blocked.append(f"No current rule of {freeze.bank} lets us keep freeze {freeze.freeze_id}.")
         return
+    basis, rule = current
     needed = rule.proof_to_confirm(freeze.amount) if rule.is_temporary else rule.proof_for(freeze.amount)
     evidence_by_kind = {
         Evidence.TRACE: tuple(hop.payment.ref for hop in holding.arrivals),
@@ -280,7 +297,9 @@ def _look_after(
     if rule.renewable and proof.statement:
         renew_at = _time_to_renew(freeze, rule, actions)
         if now >= renew_at:
-            plan.actions.append(_renewal(freeze, rules, evidence_by_kind, now))
+            first_proof = rule.proof_for(freeze.amount)
+            evidence = [ref for kind in Evidence if kind in first_proof for ref in evidence_by_kind[kind]]
+            plan.actions.append(_renewal(freeze, basis, evidence, rules.channel(now)))
         else:
             plan.renew_at = renew_at
 
@@ -296,18 +315,9 @@ def _time_to_renew(freeze: Freeze, rule: FreezeRule, actions: list[Action]) -> d
     return max(accepted, default=freeze.placed_at) + timedelta(minutes=rule.lasts_minutes) / 3
 
 
-def _renewal(freeze: Freeze, rules: BankRules, evidence_by_kind: dict, now: datetime) -> Planned:
-    rule = rules.freeze_rule(freeze.basis)
-    evidence = [ref for kind in Evidence if kind in rule.proof_for(freeze.amount) for ref in evidence_by_kind[kind]]
-    request = {
-        "type": "REQUEST_FREEZE",
-        "account_id": freeze.account_id,
-        "amount": freeze.amount,
-        "basis": freeze.basis,
-        "evidence": evidence,
-    }
-    if channel := rules.channel(now):
-        request["channel"] = channel
+def _renewal(freeze: Freeze, basis: str, evidence: list[str], channel: str | None) -> Planned:
+    """`basis` is the document that counts now, which may have replaced the one that the freeze began under."""
+    request = _freeze_request(freeze.account_id, freeze.amount, basis, evidence, channel)
     return Planned(
         # The end time makes each renewal a new purpose, and keeps one renewal from being sent twice.
         purpose=f"renew {freeze.freeze_id} {freeze.ends_at:%H:%M}",
@@ -316,7 +326,7 @@ def _renewal(freeze: Freeze, rules: BankRules, evidence_by_kind: dict, now: date
         title=f"Asked {freeze.bank} to renew the temporary freeze on {freeze.account_id}",
         detail=f"It ends at {freeze.ends_at:%H:%M}, and the proof to make it permanent hasn't arrived.",
         evidence=tuple(evidence),
-        documents=(freeze.basis,),
+        documents=(basis,),
     )
 
 

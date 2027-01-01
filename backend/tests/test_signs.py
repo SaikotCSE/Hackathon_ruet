@@ -1,6 +1,10 @@
+from dataclasses import replace
+from datetime import date
+
 from app.city.records import Month
 from app.engine.signs import Nature, check_account
 from app.engine.trace import CASH
+from app.rules.model import ActivityRange
 from tests.people import MULE, SHOP, VICTIM, account, minute, paid
 
 
@@ -44,3 +48,36 @@ def test_silence_and_a_new_sim_together_are_suspicious():
     check = check_account(quiet, [payment], [payment])
     assert {sign.code for sign in check.signs} == {"silent_before", "sim_changed"}
     assert check.nature == Nature.SUSPICIOUS
+
+
+def test_a_first_sum_that_is_usual_for_such_an_account_is_only_a_weak_sign():
+    manual = ActivityRange(account_type="PERSONAL", monthly_received=60_000)
+    for amount, nature in ((20_000, Nature.UNCLEAR), (90_000, Nature.SUSPICIOUS)):
+        payment = paid("TX-1", VICTIM, MULE, amount, 0)
+        assert check_account(account(MULE, usual=0), [payment], [payment], usual=manual).nature == nature
+
+
+def test_semester_fees_are_ordinary_only_when_they_go_on_to_a_university():
+    season = ActivityRange(
+        account_type="STUDENT", monthly_received=60_000, until=date(2027, 4, 1), paid_on_to=["university", "college"]
+    )
+    from_home, fee = paid("TX-1", VICTIM, MULE, 45_000, 0), paid("TX-2", MULE, "BC-0100", 44_000, 20)
+    student, seen = account(MULE, "STUDENT", usual=5_000), [from_home, fee]
+    ordinary = check_account(student, seen, [from_home], season=season, paid_on=[fee])
+    assert (ordinary.nature, [sign.code for sign in ordinary.signs]) == (Nature.ORDINARY, ["seasonal"])
+    assert check_account(student, seen, [from_home], season=season).nature == Nature.SUSPICIOUS
+
+
+def test_first_time_payers_are_counted_also_where_the_bank_hides_their_names():
+    def arrives(ref, after, dealt_before):
+        return replace(paid(ref, "BC-0001", "SK-0009", 2_000, after), source=None, dealt_before=dealt_before)
+
+    hidden = account("SK-0009", usual=50_000, owner=None, balance=None)
+    theft, again = (paid(ref, VICTIM, "SK-0009", 2_000, after) for ref, after in (("TX-1", 0), ("TX-2", 1)))
+    victims_own = [arrives("TX-1", 0, False), arrives("TX-2", 1, False)]
+    alone = check_account(hidden, victims_own, [theft, again])
+    assert "strangers" not in [sign.code for sign in alone.signs]
+    others = [arrives("TX-3", 2, False), arrives("TX-4", 3, True)]
+    check = check_account(hidden, [*victims_own, *others], [theft, again])
+    [sign] = [sign for sign in check.signs if sign.code == "strangers"]
+    assert sign.text.startswith("2 people")

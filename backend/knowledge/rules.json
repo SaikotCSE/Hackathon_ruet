@@ -177,7 +177,13 @@
         {
           "account_type": "STUDENT",
           "monthly_received": 60000,
-          "until": "2027-01-31"
+          "until": "2027-01-31",
+          "paid_on_to": [
+            "university",
+            "college",
+            "বিশ্ববিদ্যালয়",
+            "কলেজ"
+          ]
         }
       ]
     },

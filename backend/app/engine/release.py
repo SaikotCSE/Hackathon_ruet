@@ -13,6 +13,7 @@ from app.engine.actions import ActionSender
 from app.engine.assess import AGAINST_A_CORRECTION
 from app.engine.casefile import LIVE, CaseFile
 from app.engine.closing import Outcome, close_case
+from app.engine.files import in_words, read_attachments
 from app.engine.lessons import find_lessons, release_features
 from app.engine.money import plan_release
 from app.engine.signs import earlier_dealings, usual_month
@@ -69,28 +70,34 @@ class ReleaseCase:
             return None, None
         freeze, account = max(frozen, key=lambda pair: (pair[0]["amount"] == claimed, pair[0]["amount"]))
         await self.file.remember(freeze=freeze, accounts=[account.id])
-        ours = await self._our_freeze(freeze["freeze_id"])
-        await self._save_earlier_freeze(freeze, account, ours)
+        placed_in = await self._case_behind(freeze["freeze_id"])
+        if placed_in is None:
+            await self._save_earlier_freeze(freeze, account)
         await self.file.note(
             StepKind.LOOKUP,
             f"Found the freeze on {account.id}",
             f"{taka(freeze['amount'])} is frozen under {freeze['basis']}. The login proves that the account is the "
             "caller's, but owning it is not a reason to release the money."
-            + (" We placed this freeze ourselves tonight." if ours else " It is from before this shift."),
+            + (
+                f" We placed this freeze tonight, in case {placed_in}."
+                if placed_in
+                else " It is from before this shift."
+            ),
             evidence=(account.id,),
             documents=(freeze["basis"],) if freeze["basis"] else (),
         )
         return freeze, account
 
-    async def _our_freeze(self, freeze_id: str) -> Freeze | None:
+    async def _case_behind(self, freeze_id: str) -> str | None:
+        """The case in which we placed this freeze, if it was us."""
         async with self.run.services.db.transaction() as session:
             return await session.scalar(
-                select(Freeze).where(Freeze.session_id == self.run.session_id, Freeze.freeze_id == freeze_id)
+                select(Case.city_case_id)
+                .join(Freeze, Freeze.case_id == Case.id)
+                .where(Case.session_id == self.run.session_id, Freeze.freeze_id == freeze_id, ~Freeze.earlier_shift)
             )
 
-    async def _save_earlier_freeze(self, freeze: dict, account: AccountRecord, ours: Freeze | None) -> None:
-        if ours is not None:
-            return
+    async def _save_earlier_freeze(self, freeze: dict, account: AccountRecord) -> None:
         async with self.run.services.db.transaction() as session:
             session.add(
                 Freeze(
@@ -128,6 +135,7 @@ class ReleaseCase:
         facts, regular, business, stolen = await self._weigh(freeze, account, payment)
         claims = [f"Message: {self.message.text}"]
         claims += [f"{s.info.lower().replace('_', ' ')}: {s.text}" for s in self.file.statements if s.text]
+        claims += [in_words(said) for said in (await read_attachments(self.file, self.file.attachments)).values()]
         features = release_features(regular, business, stolen)
         lessons = await find_lessons(self.run, self.case, CaseKind.RELEASE, {self.case.bank}, features)
         advice = [
@@ -280,8 +288,10 @@ class ReleaseCase:
                 evidence=last.request["evidence"],
             )
             return None
-        if last is not None and last.result is None and last.error is None:
-            return self.run.now + _LOOK_AGAIN
+        unanswered = last is not None and last.result is None and last.error is None
+        too_late = self.run.now >= self.run.last_moment
+        if unanswered and not too_late:
+            return min(self.run.now + _LOOK_AGAIN, self.run.last_moment)
         rules = self.run.rules_of(account.bank)
         proof = {
             Evidence.ACCOUNT_CHECK: (account.id,),
@@ -290,12 +300,17 @@ class ReleaseCase:
         }
         why = " ".join(decision["facts"][:2])
         planned = plan_release(freeze["freeze_id"], account.id, freeze["amount"], rules, proof, requests, why)
-        if planned is None or self.run.now >= self.run.closing_time:
-            await self.file.save(unsure=f"{account.bank} did not accept the release, so the freeze is still there.")
+        if planned is None or too_late:
+            what = f"{account.bank} did not accept the release"
+            if unanswered:
+                what = f"{account.bank} did not answer our release request in time"
+            elif planned is not None:
+                what = f"There was no time left to ask {account.bank} for the release"
+            await self.file.save(unsure=f"{what}, so the freeze is still there.")
             await self._refuse(freeze, decision)
             return None
         await self.sender.send(self.case, planned)
-        return self.run.now + _LOOK_AGAIN
+        return min(self.run.now + _LOOK_AGAIN, self.run.last_moment)
 
 
 def _regular_income(history, account_id: str, frozen: Payment) -> list[str]:

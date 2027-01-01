@@ -48,5 +48,10 @@ class Run:
     def closing_time(self) -> datetime:
         return self.ends_at - timedelta(minutes=CLOSING_MINUTES)
 
+    @property
+    def last_moment(self) -> datetime:
+        """Until now a case may wait for a bank's answer. After this it couldn't be closed in time."""
+        return self.ends_at - timedelta(minutes=2)
+
     def rules_of(self, bank: str) -> BankRules:
         return self.rules.for_bank(bank, self.now.date())

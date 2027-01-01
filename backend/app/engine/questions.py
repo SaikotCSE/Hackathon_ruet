@@ -74,11 +74,14 @@ async def answer_question(run: Run, message: Message) -> Answered:
     questions = (message.reading or {}).get("questions") or [message.text]
     question = f"<question>\n{message.text}\nIn English: {' '.join(questions)}\n</question>"
     today = f"TODAY\n{_calendar(run.now)}"
-    documents = {doc.id: doc for doc in await _documents(run, message.bank)}
+    changes = await _changes(run, message.bank)
+    added = [document_from_event(change.document, change.withdrawn) for change in changes]
+    documents = {doc.id: doc for doc in documents_for_answers(message.bank, run.now.date(), run.withdrawn, added)}
     titles = "\n".join(f"{doc.id}: {doc.title} ({_when(doc, run.now)})" for doc in documents.values())
     prompt = Prompt(instructions=_CHOOSE, content=f"{today}\n\nDOCUMENTS\n{titles}\n\n{question}")
     choice = await llm.ask("choose documents", prompt, Choice, URGENT, subject)
     chosen = [documents[i] for i in (choice.document_ids if choice else []) if i in documents][:_MAX_DOCUMENTS]
+    pdfs = await _files_of(run, changes, {doc.id for doc in chosen})
     notices = await _notices(run, message.bank)
     sources = _as_text(chosen, notices, run.now)
     needs_records = choice is None or choice.about_own_account
@@ -86,7 +89,8 @@ async def answer_question(run: Run, message: Message) -> Answered:
     content = f"{today}\n\nSOURCES\n{sources}\n\nOWN ACCOUNT\n{own}\n\n{question}"
     written = None
     for reminder in ("", "\n\nYour last answer used the wrong letters. Follow LANGUAGE."):
-        prompt = Prompt(instructions=_ANSWER.format(language=_LANGUAGES[language]), content=content + reminder)
+        instructions = _ANSWER.format(language=_LANGUAGES[language])
+        prompt = Prompt(instructions=instructions, content=content + reminder, pdfs=pdfs)
         written = await llm.ask("answer question", prompt, ReadyAnswer, CAREFUL, subject) or written
         if written is None or not written.found or _in_right_letters(written.answer, language):
             break
@@ -103,12 +107,17 @@ async def answer_question(run: Run, message: Message) -> Answered:
     return Answered(text=written.answer, sources=[*used, OWN_ACCOUNT] if needs_records else used)
 
 
-async def _documents(run: Run, bank: str) -> list[LibraryDocument]:
-    """The prepared library, with what the bank changed during this run."""
+async def _changes(run: Run, bank: str) -> list[RuleChange]:
+    """Documents that the bank replaced during this run."""
     async with run.services.db.transaction() as session:
         query = select(RuleChange).where(RuleChange.session_id == run.session_id, RuleChange.bank == bank)
-        added = [document_from_event(row.document, row.withdrawn) for row in await session.scalars(query)]
-    return documents_for_answers(bank, run.now.date(), run.withdrawn, added)
+        return list(await session.scalars(query))
+
+
+async def _files_of(run: Run, changes: list[RuleChange], chosen: set[str]) -> tuple[bytes, ...]:
+    """The prepared library has the text of every PDF. One that arrived during the run is read by the model itself."""
+    files = [change.document["attachment"] for change in changes if change.document["id"] in chosen]
+    return tuple([await run.services.city.file(file["url"], run.run_id) for file in files if file])
 
 
 async def _notices(run: Run, bank: str) -> list[Notice]:
@@ -147,8 +156,11 @@ async def _own_accounts(run: Run, message: Message) -> str:
         account = await run.records.account(account_id)
         if account is None:
             continue
+        if account.balance is None:
+            lines.append(f"{account.id}: its bank doesn't show us balances or payments. The bank itself can tell them.")
+            continue
         frozen = f", {taka(account.frozen)} frozen" if account.frozen else ", nothing frozen"
-        lines.append(f"{account.id}: {account.type.lower()} account, balance {taka(account.balance or 0)}{frozen}.")
+        lines.append(f"{account.id}: {account.type.lower()} account, balance {taka(account.balance)}{frozen}.")
         for payment in (await run.records.payments(account_id))[-5:]:
             way = "received" if payment.target == account_id else "sent"
             lines.append(f"  {payment.at:%d %B %H:%M}: {way} {taka(payment.amount)} {payment.memo}".rstrip())

@@ -7,7 +7,7 @@ can plan the same thing on every pass and it still happens once.
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import chain, repeat
 
 from sqlalchemy import select, update
@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 _RETRY_AFTER = (1, 2, 4, 6, 9)
 # The city refuses these for good, so trying again is pointless.
 _FINAL_ERRORS = {"RUN_FINISHED", "CASE_CLOSED"}
+# The city and the bank note the time of one request separately, and a minute can turn in between.
+_SAME_MOMENT = timedelta(seconds=90)
 
 
 class ActionSender:
@@ -235,9 +237,10 @@ class ActionSender:
         started = await self._city.start_action(self._run.run_id, case.city_case_id, {"type": "LIST_REQUESTS"}, key)
         await self._sleep_until(datetime.fromisoformat(started["ready_at"]))
         listing = await self._city.action(self._run.run_id, started["action_id"])
-        wanted = (action.request["account_id"], action.request["amount"], found["started_at"][:16])
+        started_at = datetime.fromisoformat(found["started_at"])
         return any(
-            (r["account_id"], r["amount"], r["sent_at"][:16]) == wanted
+            (r["account_id"], r["amount"]) == (action.request["account_id"], action.request["amount"])
+            and abs(datetime.fromisoformat(r["sent_at"]) - started_at) <= _SAME_MOMENT
             for r in (listing.get("result") or {}).get("requests", [])
         )
 

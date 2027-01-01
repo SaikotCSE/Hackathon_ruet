@@ -168,6 +168,9 @@ def _is_theft_story(story: Story) -> Condition:
 def _no_contradiction(payment: Payment, receiver: AccountCheck, dealings: list[Payment]) -> Condition:
     name = "Nothing in the records contradicts the caller"
     if dealings:
+        if all(p.ref == payment.ref for p in dealings):
+            text = "The two accounts had dealt with each other before, says a bank that doesn't show us more."
+            return Condition(name, False, text, (payment.ref,))
         first = min(dealings, key=lambda p: p.at)
         memos = ", ".join(f"“{p.memo}”" for p in dealings if p.memo)
         text = (

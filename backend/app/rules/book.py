@@ -65,5 +65,5 @@ def document_from_event(document: dict, withdrawn: str) -> LibraryDocument:
         effective=document["effective"][:10],
         replaces=withdrawn,
         is_pdf=document["body"] is None,
-        text=document["body"] or "This document arrived as a PDF.",
+        text=document["body"] or "This document arrived as a PDF. Its text is in the attached file.",
     )

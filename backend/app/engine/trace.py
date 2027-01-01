@@ -47,6 +47,8 @@ class Holding:
     depth: int
     arrived: int = 0
     moved_on: int = 0
+    # Payments under SMALL_PAYMENT since the money arrived. They don't count as stolen money that moved on.
+    small_spending: int = 0
     arrivals: list[Hop] = field(default_factory=list)
 
     @property
@@ -95,7 +97,10 @@ def follow(
             part, depth = payment.amount, 0
         else:
             source = trace.holdings.get(payment.source)
-            if source is None or payment.source in stop_at or payment.amount < SMALL_PAYMENT:
+            if source is None or payment.source in stop_at:
+                continue
+            if payment.amount < SMALL_PAYMENT:
+                source.small_spending += payment.amount
                 continue
             part = min(payment.amount, source.remaining - _locked(frozen, payment))
             depth = source.depth + 1

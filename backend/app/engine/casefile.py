@@ -58,6 +58,11 @@ class CaseFile:
         )
         return next(found, None)
 
+    @property
+    def attachments(self) -> list[dict]:
+        """Every file that the callers sent, with a message or with an answer."""
+        return [attached for sent in (*self.messages, *self.statements) for attached in sent.attachments]
+
     def is_answered(self, info: str) -> bool:
         """True once the caller has replied in any way, including "I don't have it"."""
         return any(s.info == info for s in self.statements)

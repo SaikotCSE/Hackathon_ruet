@@ -214,7 +214,7 @@ function Cost({ report }: { report: RunReport }) {
           label="Average per case"
           value={cases.data?.length ? dollars(inCases / cases.data.length) : "No cases"}
         />
-        <Figure label="Questions without a case" value={dollars(Math.max(0, report.cost_usd - inCases))} />
+        <Figure label="Questions and rule changes" value={dollars(Math.max(0, report.cost_usd - inCases))} />
       </div>
       <div className="two-tables">
         <table>

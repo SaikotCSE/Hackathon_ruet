@@ -1,33 +1,34 @@
 import pytest
 
-from app.engine.intake import _kind_of
+from app.engine.intake import _begins_anew, _kind_of, _same_matter
 from app.engine.reading import Language, Reading, Story, Topic
-from app.engine.tables import CaseKind, Message
-from tests.people import MULE, VICTIM
+from app.engine.tables import Case, CaseKind, Message
+from tests.people import MULE, SHOP, START, VICTIM
+
+
+def reading(topic: Topic, **claims) -> Reading:
+    nothing = {
+        "story": Story.NOT_SAID,
+        "paid_knowingly": False,
+        "language": Language.ENGLISH,
+        "summary": "",
+        "amount_total": None,
+        "payment_count": None,
+        "transfer_ids": [],
+        "account_ids": [],
+        "for_someone_else": False,
+        "other_person": None,
+        "wants_account_details": False,
+        "cannot_use_own_money": False,
+        "questions": [],
+        "tries_to_instruct_system": False,
+    }
+    return Reading(topic=topic, **nothing | claims)
 
 
 def kind(topic: Topic, transfer_ref: str | None = None, **claims) -> CaseKind | None:
-    reading = Reading(
-        topic=topic,
-        **{
-            "story": Story.NOT_SAID,
-            "paid_knowingly": False,
-            "language": Language.ENGLISH,
-            "summary": "",
-            "amount_total": None,
-            "payment_count": None,
-            "transfer_ids": [],
-            "account_ids": [],
-            "for_someone_else": False,
-            "other_person": None,
-            "wants_account_details": False,
-            "cannot_use_own_money": False,
-            "questions": [],
-            "tries_to_instruct_system": False,
-        }
-        | claims,
-    )
-    return _kind_of(Message(customer={"id": "C-1", "accounts": [VICTIM]}, transfer_ref=transfer_ref), reading)
+    message = Message(customer={"id": "C-1", "accounts": [VICTIM]}, transfer_ref=transfer_ref)
+    return _kind_of(message, reading(topic, **claims))
 
 
 @pytest.mark.parametrize("topic", [Topic.THEFT, Topic.QUESTION, Topic.OTHER_PERSONS_ACCOUNT])
@@ -68,3 +69,31 @@ def test_wanting_money_back_from_a_seller_is_not_a_request_to_lift_a_freeze():
 
 def test_naming_another_account_to_see_it_is_never_an_ordinary_question():
     assert kind(Topic.QUESTION, account_ids=[MULE], wants_account_details=True) == CaseKind.ACCESS
+
+
+def asks_about(account_id: str) -> tuple[Message, Reading]:
+    read = reading(Topic.OTHER_PERSONS_ACCOUNT, account_ids=[account_id], for_someone_else=True)
+    return Message(customer={"id": "C-1", "accounts": [VICTIM]}, reading=read.model_dump()), read
+
+
+def test_questions_about_two_accounts_are_two_cases():
+    case = Case(kind=CaseKind.ACCESS, facts={})
+    first, _ = asks_about(MULE)
+    assert _same_matter(*asks_about(MULE), case, first)
+    assert not _same_matter(*asks_about(SHOP), case, first)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "claims", "anew"),
+    [
+        ("not_found", {"transfer_ids": ["TX-700001"]}, True),
+        ("not_found", {}, False),
+        ("release_refused", {"amount_total": 8_000}, True),
+        ("recovered", {"amount_total": 8_000}, False),
+    ],
+)
+def test_a_closed_case_makes_room_for_a_new_one_only_when_something_new_is_said(outcome, claims, anew):
+    case = Case(kind=CaseKind.THEFT, facts={}, outcome=outcome, closed_at=START)
+    first = Message(customer={"id": "C-1", "accounts": [VICTIM]}, reading=reading(Topic.THEFT).model_dump())
+    again = Message(customer=first.customer, attachments=[])
+    assert _begins_anew(again, reading(Topic.THEFT, **claims), case, first) == anew

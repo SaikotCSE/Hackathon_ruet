@@ -1,9 +1,13 @@
+import asyncio
 from datetime import date, datetime
+from types import SimpleNamespace
 
 from app.db import CITY_TIMEZONE
-from app.engine.questions import _calendar, _in_right_letters, _when
+from app.engine.questions import _calendar, _in_right_letters, _own_accounts, _when
 from app.engine.reading import Language
+from app.engine.writing import says_too_much
 from app.rules.book import document_from_event, documents_for_answers, library
+from tests.people import account
 
 
 def test_a_document_that_was_announced_but_has_not_started_says_so():
@@ -44,3 +48,22 @@ def test_answers_must_use_the_letters_that_the_customer_used():
     assert _in_right_letters("Apnar branch kal khola.", Language.BANGLISH)
     assert not _in_right_letters("আপনার শাখা কাল খোলা।", Language.BANGLISH)
     assert _in_right_letters("আপনার শাখা কাল খোলা।", Language.BANGLA)
+
+
+def test_a_number_counts_as_known_however_the_source_writes_it():
+    sources = ["দৈনিক সীমা ৫০,০০০ টাকা।", "Above 25 thousand Tk a report is needed."]
+    assert not says_too_much("Apnar limit 50,000 Tk, ar 25,000 er upore report lage.", sources, set(), set())
+    assert says_too_much("Apnar limit 60,000 Tk.", sources, set(), set())
+
+
+def test_a_bank_that_hides_balances_is_not_said_to_hold_nothing():
+    hidden = account("SK-0009", balance=None, owner=None)
+
+    class Records:
+        async def account(self, account_id):
+            return hidden
+
+    message = SimpleNamespace(customer={"accounts": [hidden.id]})
+    text = asyncio.run(_own_accounts(SimpleNamespace(records=Records()), message))
+    assert "0 Tk" not in text
+    assert "doesn't show us balances" in text

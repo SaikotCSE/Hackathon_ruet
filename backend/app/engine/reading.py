@@ -16,6 +16,7 @@ from app.llm.router import CAREFUL, URGENT
 TRANSFER_ID = re.compile(r"\bTX-\d{4,}\b", re.IGNORECASE)
 ACCOUNT_ID = re.compile(r"\b(?:BC|DW|NB|OH|SK)-\d{4}\b", re.IGNORECASE)
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+_DASH = re.compile(r"\s*[-\u2010-\u2015]\s*")
 
 
 class Topic(StrEnum):
@@ -31,6 +32,13 @@ class Story(StrEnum):
     TRICKED = "TRICKED"
     DISPUTE = "DISPUTE"
     NOT_SAID = "NOT_SAID"
+
+
+class FileKind(StrEnum):
+    POLICE_REPORT = "POLICE_REPORT"
+    PAYMENT_MESSAGE = "PAYMENT_MESSAGE"
+    RECEIPT = "RECEIPT"
+    OTHER = "OTHER"
 
 
 class Language(StrEnum):
@@ -104,7 +112,7 @@ class AnswerReading(BaseModel):
 class FileReading(BaseModel):
     """What one PDF from a customer says."""
 
-    kind: str = Field(description="POLICE_REPORT, PAYMENT_MESSAGE, RECEIPT or OTHER")
+    kind: FileKind = Field(description="PAYMENT_MESSAGE is an SMS or app message from a bank.")
     summary: str = Field(description="One plain English sentence, without names or phone numbers.")
     amounts: list[int] = Field(description="Amounts of the reported payments in Taka, as whole numbers.")
     transfer_ids: list[str] = Field(description="Transfer ids such as TX-1234567, exactly as printed.")
@@ -139,10 +147,9 @@ async def read_message(llm: Llm, text: str, pdfs: tuple[bytes, ...], subject: Su
     reading = await llm.ask("read message", prompt, Reading, URGENT, subject)
     if reading is None:
         return None
-    if not pdfs:
-        # Without files every id must be in the text, so an invented one can't start a search.
-        reading.transfer_ids = find_ids(TRANSFER_ID, text)
-        reading.account_ids = find_ids(ACCOUNT_ID, text)
+    # Without files every id must be in the text, so an invented one can't start a search.
+    reading.transfer_ids = find_ids(TRANSFER_ID, text, *(reading.transfer_ids if pdfs else []))
+    reading.account_ids = find_ids(ACCOUNT_ID, text, *(reading.account_ids if pdfs else []))
     reading.language = _by_script(text, reading.language)
     reading.story = _settled_story(reading)
     return reading
@@ -171,12 +178,17 @@ def _settled_story(reading: Reading | AnswerReading) -> Story:
 
 async def read_file(llm: Llm, pdf: bytes, subject: Subject) -> FileReading | None:
     prompt = Prompt(instructions=_READ_FILE, content="Read the attached file.", pdfs=(pdf,))
-    return await llm.ask("read file", prompt, FileReading, CAREFUL, subject)
+    reading = await llm.ask("read file", prompt, FileReading, CAREFUL, subject)
+    if reading is not None:
+        reading.transfer_ids = find_ids(TRANSFER_ID, *reading.transfer_ids)
+        reading.account_ids = find_ids(ACCOUNT_ID, *reading.account_ids)
+    return reading
 
 
-def find_ids(pattern: re.Pattern, text: str) -> list[str]:
-    found = (match.upper() for match in pattern.findall(text.translate(_BANGLA_DIGITS)))
-    return list(dict.fromkeys(found))
+def find_ids(pattern: re.Pattern, *texts: str) -> list[str]:
+    """Ids in one spelling, whatever letters, digits or dashes a person or a scan used."""
+    plain = _DASH.sub("-", "\n".join(texts).translate(_BANGLA_DIGITS))
+    return list(dict.fromkeys(match.upper() for match in pattern.findall(plain)))
 
 
 # Used only when no model answers. Errs towards opening a case, because a missed theft costs more.
@@ -191,9 +203,9 @@ _BANGLISH_WORDS = re.compile(
     r"kobe|keno|ekhon|ekta|ekjon|diben|parchi|thakbe|bolen|janan|lagbe|shomoy|nai|na|ki|ar|er)\b",
     re.IGNORECASE,
 )
-_AMOUNT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(hajar|hazar|হাজার|k\b|lakh|lac|লাখ)?", re.IGNORECASE)
-_MULTIPLIER = {"hajar": 1_000, "hazar": 1_000, "হাজার": 1_000, "k": 1_000, "lakh": 100_000, "lac": 100_000}
-_MULTIPLIER["লাখ"] = 100_000
+_MULTIPLIER = dict.fromkeys(("hajar", "hazar", "thousand", "হাজার", "k"), 1_000)
+_MULTIPLIER |= dict.fromkeys(("lakh", "lac", "লাখ", "লক্ষ"), 100_000)
+_AMOUNT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(hajar|hazar|thousand|হাজার|k\b|lakh|lac|লাখ|লক্ষ)?", re.IGNORECASE)
 
 
 def read_without_model(text: str, transfer_ref: str | None) -> Reading:

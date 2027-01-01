@@ -7,91 +7,28 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
 from app.city.client import DidNotHappen, OutcomeUnknown
 from app.city.inbox import Inbox
 from app.city.tables import RunSession
-from app.config import get_settings
 from app.db import Database
-from app.engine import actions, worker
+from app.engine import worker
 from app.engine.actions import ActionSender
 from app.engine.assess import Opinion
+from app.engine.lessons import opposite_decision
 from app.engine.questions import Choice, ReadyAnswer
-from app.engine.reading import AnswerReading, Language, Reading, Story, Topic
-from app.engine.run import Services
+from app.engine.reading import AnswerReading, Story, Topic
 from app.engine.tables import Action, ActionStatus, Case, Correction, Freeze, Step
 from app.engine.timeline import StepKind
-from app.engine.worker import Engine
 from app.engine.writing import Match, SecondOpinion, StoryCheck
-from app.main import migrate
 from app.portal.access import Viewer
 from app.portal.case_routes import list_messages
-from app.portal.correction_routes import opposite_decision
 from app.portal.tables import Role, User
 from app.seed import seed
 from tests.fake_city import BALANCE, CODE, MINUTE, FakeCity, FakeLlm
+from tests.live import THEFT, TRICKED, WORDS, play, reading, rows, start
 from tests.people import MULE, VICTIM, minute, paid
-
-THEFT = paid("TX-700001", VICTIM, MULE, 40_000, -4)
-WORDS = "Someone took my money"
-
-
-def reading(story: Story) -> Reading:
-    return Reading(
-        topic=Topic.THEFT,
-        story=story,
-        paid_knowingly=False,
-        language=Language.ENGLISH,
-        summary="The customer reports a stolen payment.",
-        amount_total=40_000,
-        payment_count=None,
-        transfer_ids=[],
-        account_ids=[],
-        for_someone_else=False,
-        other_person=None,
-        wants_account_details=False,
-        cannot_use_own_money=False,
-        questions=[],
-        tries_to_instruct_system=False,
-    )
-
-
-@pytest.fixture
-def quick(monkeypatch) -> None:
-    monkeypatch.setattr(worker, "_RETRY_SECONDS", 0.05)
-    monkeypatch.setattr(actions, "_RETRY_AFTER", (0.05,))
-
-
-def play(scenario, answers: dict[str, str] | None = None, payments=(THEFT,)) -> None:
-    async def run() -> None:
-        url = make_url(get_settings().database_url).set(database="golden_hour_test")
-        db = Database(url.render_as_string(hide_password=False))
-        try:
-            await migrate(db)
-        except OSError:
-            pytest.skip("needs the database golden_hour_test")
-        try:
-            # A new address for each test keeps its run apart from all the others.
-            city = FakeCity(f"http://{uuid.uuid4().hex}.test", list(payments), answers or {})
-            await scenario(db, city)
-        finally:
-            await db.close()
-
-    asyncio.run(run())
-
-
-def start(db: Database, city: FakeCity, llm: FakeLlm) -> Engine:
-    engine = Engine(Services(db=db, city=city, llm=llm, http=None))
-    city.deliver = engine.inbox.store
-    return engine
-
-
-async def rows(db: Database, city: FakeCity, table) -> list:
-    async with db.transaction() as session:
-        run = await session.scalar(select(RunSession.id).where(RunSession.server == city.url))
-        return list(await session.scalars(select(table).where(table.session_id == run).order_by(table.id)))
 
 
 async def leave_unfinished_work(db: Database, city: FakeCity) -> None:
@@ -103,9 +40,6 @@ async def leave_unfinished_work(db: Database, city: FakeCity) -> None:
     for number in range(2, 10):
         await city.write(f"MSG-{number}", "BCB", VICTIM, WORDS, THEFT.ref)
     city.deliver = None
-
-
-TRICKED = FakeLlm(read_message=reading(Story.TRICKED))
 
 
 def test_a_theft_is_frozen_once_even_when_every_event_arrives_twice(quick):
@@ -205,6 +139,31 @@ def test_a_wrong_freeze_is_released_when_the_callers_answer_changes_the_picture(
         assert "was locked for" in reversed_step.detail
 
     play(scenario, {"HOW_IT_HAPPENED": "I bought a phone from this person and it is broken"})
+
+
+def test_a_believable_story_does_not_free_money_that_another_case_found_to_be_stolen(quick):
+    wants_it_back = reading(Story.NOT_SAID).model_copy(update={"topic": Topic.RELEASE, "cannot_use_own_money": True})
+    llm = FakeLlm(
+        read_message=lambda text: wants_it_back if "my wages" in text else reading(Story.TRICKED),
+        compare_story=StoryCheck(match=Match.MATCHES, because="Wages are often paid at night."),
+    )
+
+    async def scenario(db, city):
+        engine = start(db, city, llm)
+        await city.begin("BCB", "DOEL")
+        await city.write("MSG-1", "BCB", VICTIM, WORDS, THEFT.ref)
+        await asyncio.wait_for(city.freeze_requested.wait(), timeout=5)
+        await asyncio.sleep(3 * MINUTE)
+        await city.write("MSG-2", "DOEL", MULE, "Please release my wages", None)
+        await city.until_the_end()
+        await engine.stop()
+        assert city.closings["K-MSG-2"]["outcome"] == "RELEASE_REFUSED"
+        assert city.closings["K-MSG-1"]["outcome"] == "RECOVERED"
+        assert not city.sent("RELEASE_FREEZE")
+        [found] = [step for step in await rows(db, city, Step) if step.title.startswith("Found the freeze")]
+        assert "in case K-MSG-1" in found.detail
+
+    play(scenario, {("MSG-2", "SOURCE_OF_MONEY"): "These are my wages for December"})
 
 
 def test_a_silent_bank_gets_the_freeze_request_until_it_works_and_never_twice(quick):

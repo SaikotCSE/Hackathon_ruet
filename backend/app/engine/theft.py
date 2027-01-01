@@ -12,15 +12,16 @@ from app.engine.actions import ActionSender
 from app.engine.assess import Assessment, Opinion, Verdict, against_a_correction, assess
 from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
+from app.engine.files import compare_with_records, read_attachments
 from app.engine.lessons import find_lessons, theft_features
 from app.engine.links import link_cases, other_trails
 from app.engine.money import MoneyPlan, Proof, plan_account, plan_release
-from app.engine.reading import Story, read_answer, read_file
+from app.engine.reading import FileKind, Story, read_answer
 from app.engine.search import Found, claimed_ids, claimed_total, match_payments
 from app.engine.signs import AccountCheck, Nature, check_account, earlier_dealings
 from app.engine.tables import CaseKind, Correction, Freeze, Statement
 from app.engine.timeline import StepKind, counted, taka
-from app.engine.trace import SMALL_PAYMENT, Payment, Trace, follow
+from app.engine.trace import CASH, SMALL_PAYMENT, Payment, Trace, follow
 from app.engine.writing import second_opinion
 from app.llm.recorder import Subject
 from app.rules.model import Evidence
@@ -53,6 +54,7 @@ class TheftCase:
     async def advance(self) -> datetime | None:
         """Returns the city time to look again, or None when the case is closed."""
         found = await self._find_payments()
+        await self._hand_over(found)
         await self._ask_first_questions(found)
         if not found.payments:
             return await self._wait_or_give_up()
@@ -76,13 +78,14 @@ class TheftCase:
         message = file.main_message
         reading = message.reading or {}
         answers = [s.text for s in file.statements if s.status == "AVAILABLE"]
-        files = [s.reading or {} for s in file.statements] + [reading]
+        # Files that came with the message were read together with it.
+        files = await read_attachments(file, [attached for s in file.statements for attached in s.attachments])
         named_ids = claimed_ids(
             [m.text for m in file.messages] + answers,
             [*self.case.facts.get("refs", []), *(m.transfer_ref for m in file.messages)]
-            + [ref for reading in files for ref in reading.get("transfer_ids", [])],
+            + [ref for said in (reading, *files.values()) for ref in said.get("transfer_ids", [])],
         )
-        own_accounts = set(self._own_accounts())
+        own_accounts = set(self._own_accounts()) or await self._accounts_of_the_person_named()
         named, foreign = [], []
         for ref in named_ids:
             payment = await records.transfer(ref)
@@ -97,9 +100,12 @@ class TheftCase:
             own_payments.values(),
             own_accounts,
             reported_at=message.at,
-            total=claimed_total(reading, [s.text for s in file.statements if s.info == "AMOUNT_AND_TIME"]),
+            total=claimed_total(
+                reading, [s.text for s in file.statements if s.info == "AMOUNT_AND_TIME"], files.values()
+            ),
             count=reading.get("payment_count"),
         )
+        await compare_with_records(file, files)
         for payment in foreign:
             await file.note_once(
                 StepKind.LOOKUP,
@@ -122,6 +128,19 @@ class TheftCase:
             await file.remember(refs=refs, accounts=sorted({p.source for p in found.payments}))
         return found
 
+    async def _hand_over(self, found: Found) -> None:
+        """A relative may bank elsewhere. The case belongs to the bank of the person who lost the money."""
+        before, owner = self.case.bank, self.file.owner_message
+        bank = owner.bank if owner else found.payments[0].source_bank if found.payments else before
+        if bank == before or bank not in self.run.connected_banks:
+            return
+        await self.file.save(bank=bank)
+        await self.file.note(
+            StepKind.LINK,
+            f"{bank} has this case now",
+            f"It began with a message from a customer of {before}, but the money belongs to a customer of {bank}.",
+        )
+
     def _own_accounts(self) -> list[str]:
         owner = self.file.owner_message
         return owner.customer["accounts"] if owner else []
@@ -133,7 +152,15 @@ class TheftCase:
             return False
         # Only a relative has written so far. City Notice 2 lets anyone report a theft, so the payment
         # counts if it left the account of the person they named.
-        account = await self.run.records.account(payment.source)
+        return await self._is_of_the_person_named(payment.source)
+
+    async def _accounts_of_the_person_named(self) -> set[str]:
+        """Accounts that a relative gave us, if they belong to the person the relative writes about."""
+        given = (self.file.main_message.reading or {}).get("account_ids", [])
+        return {account_id for account_id in given if await self._is_of_the_person_named(account_id)}
+
+    async def _is_of_the_person_named(self, account_id: str) -> bool:
+        account = await self.run.records.account(account_id)
         named = (self.file.main_message.reading or {}).get("other_person") or ""
         return bool(account and account.owner and same_name(named, account.owner))
 
@@ -267,21 +294,41 @@ class TheftCase:
 
     async def _check(self, account_id: str, arrivals: list[Payment]) -> AccountCheck:
         others = await other_trails(self.run, self.case.id)
+        account = self.accounts[account_id]
+        ranges = self.run.rules_of(account.bank).ordinary_ranges(account.type, arrivals[0].at.date())
+        season = next((entry for entry in ranges if entry.paid_on_to), None)
         check = check_account(
-            self.accounts[account_id],
+            account,
             self.payments[account_id],
             arrivals,
             also_named_in=sum(account_id in trail for trail in others.values()),
             phones_in_trail={a: r.phone for a, r in self.accounts.items() if r.phone},
+            usual=next((entry for entry in ranges if not entry.paid_on_to), None),
+            season=season,
+            paid_on=await self._paid_on_to(season.paid_on_to, account_id, arrivals) if season else (),
         )
         self.checks[account_id] = check
         return check
+
+    async def _paid_on_to(self, words: list[str], account_id: str, arrivals: list[Payment]) -> list[Payment]:
+        """Payments from this account, since the money came, to somebody with one of these words in the name."""
+        since = min(payment.at for payment in arrivals)
+        found = []
+        for payment in self.payments[account_id]:
+            if payment.source == account_id and payment.at >= since and payment.target not in (None, CASH):
+                receiver = await self.run.records.account(payment.target)
+                if receiver and any(word in (receiver.owner or "").lower() for word in words):
+                    found.append(payment)
+        return found
 
     async def _earlier_dealings(self, payment: Payment) -> list[Payment]:
         history = self.payments.get(payment.source)
         if history is None:
             history = self.payments[payment.source] = await self.run.records.payments(payment.source)
-        return earlier_dealings(history, payment.source, payment.target, payment.at)
+        known = earlier_dealings(history, payment.source, payment.target, payment.at)
+        # A bank that isn't connected hides the other account, and says only whether the two had dealt before.
+        rows = (*history, *self.payments.get(payment.target, ()))
+        return known or [row for row in rows if row.ref == payment.ref and row.dealt_before]
 
     async def _second_opinion(
         self, payment: Payment, result: Assessment, check: AccountCheck, lessons: list[Correction]
@@ -491,7 +538,7 @@ class TheftCase:
                 await self.sender.send(self.case, planned)
                 return True
         waiting = any(a.type in ("REQUEST_FREEZE", "RELEASE_FREEZE") for a in self.file.waiting_for)
-        return waiting and self.run.now < self.run.ends_at - timedelta(minutes=2)
+        return waiting and self.run.now < self.run.last_moment
 
     async def _watch(self, account_id: str, remaining: int) -> None:
         """Hear about payments out of an account while it still holds stolen money that isn't frozen."""
@@ -519,18 +566,21 @@ class TheftCase:
     async def _police_report(self, trace: Trace) -> tuple[str, ...]:
         """A report counts only if its payment and amount match the bank's records."""
         stolen = {hop.payment.ref: hop.payment.amount for hop in trace.hops if hop.depth == 0}
-        for statement in self.file.statements:
-            if statement.info != "POLICE_REPORT" or not statement.attachments:
+        asked_for = [f for s in self.file.statements if s.info == "POLICE_REPORT" for f in s.attachments]
+        # People also send it unasked. Reading every file costs time and money, so only where a bank may want a report.
+        may_be_wanted = any(
+            Evidence.POLICE_REPORT in self.run.rules_of(holding.bank).everything_it_may_ask(holding.arrived)
+            for holding in trace.holdings.values()
+        )
+        files = await read_attachments(self.file, self.file.attachments if may_be_wanted else asked_for)
+        for file_id, said in files.items():
+            if said["kind"] != FileKind.POLICE_REPORT and file_id not in {f["id"] for f in asked_for}:
                 continue
-            reading = await self._read_report(statement)
-            if reading is None:
-                continue
-            named = [ref for ref in reading["transfer_ids"] if ref in stolen]
+            named = [ref for ref in said["transfer_ids"] if ref in stolen]
             matches = named and (
-                sum(stolen[ref] for ref in named) in reading["amounts"]
-                or all(stolen[ref] in reading["amounts"] for ref in named)
+                sum(stolen[ref] for ref in named) in said["amounts"]
+                or all(stolen[ref] in said["amounts"] for ref in named)
             )
-            file_id = statement.attachments[0]["id"]
             if matches:
                 await self.file.note_once(
                     StepKind.CHECK,
@@ -547,15 +597,6 @@ class TheftCase:
                 unsure="The caller may have sent the wrong report.",
             )
         return ()
-
-    async def _read_report(self, statement: Statement) -> dict | None:
-        if statement.reading is None:
-            pdf = await self.run.services.city.file(statement.attachments[0]["url"], self.run.run_id)
-            reading = await read_file(self.run.services.llm, pdf, Subject(self.run.session_id, self.case.id))
-            if reading is None:
-                return None
-            await self._save_reading(statement, reading.model_dump(mode="json"))
-        return statement.reading
 
     async def _save_reading(self, statement: Statement, reading: dict) -> None:
         """Each answer is read by a model once."""
@@ -607,7 +648,7 @@ class TheftCase:
         busy = bool(file.waiting_for) or any(plan.actions for plan in plans.values())
         undecided = [f for f in file.live_freezes if f.kind == "TEMPORARY" or f.status == "UNDER_REVIEW"]
         nothing_to_save = self._loose_money(trace) < SMALL_PAYMENT and not file.live_freezes
-        if run.now >= run.closing_time and (not busy or run.now >= run.ends_at - timedelta(minutes=2)):
+        if run.now >= run.closing_time and (not busy or run.now >= run.last_moment):
             settled = True
         else:
             # A live freeze keeps the case open: a rule change may still ask us to confirm it again.

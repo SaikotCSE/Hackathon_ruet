@@ -31,10 +31,14 @@ def claimed_ids(texts: Iterable[str], named: Iterable[str | None]) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def claimed_total(reading: dict, answers: Iterable[str]) -> int | None:
-    """What the caller says was taken in all. A later answer can raise it, as people remember more."""
-    amounts = [reading.get("amount_total"), *(largest_amount(text) for text in answers)]
-    return max((amount for amount in amounts if amount), default=None)
+def claimed_total(reading: dict, answers: Iterable[str], files: Iterable[dict] = ()) -> int | None:
+    """What the caller says was taken in all. A later answer can raise it, as people remember more.
+
+    A receipt often shows one payment of several, so its amount counts only when the caller names none.
+    """
+    told = [reading.get("amount_total"), *(largest_amount(text) for text in answers)]
+    printed = [amount for said in files for amount in said["amounts"]]
+    return max((amount for amount in told if amount), default=None) or max(printed, default=None)
 
 
 def match_payments(
@@ -56,6 +60,7 @@ def match_payments(
         and payment.amount >= SMALL_PAYMENT
         and reported_at - _RECENT <= payment.at <= reported_at
         and payment.ref not in {p.ref for p in named}
+        and not payment.dealt_before
         and not (payment.target and earlier_dealings(own_payments, payment.source, payment.target, payment.at))
     ]
     if named:

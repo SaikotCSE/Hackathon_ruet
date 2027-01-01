@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 
 from app.city.tables import RunSession
+from app.engine.lessons import opposite_decision
 from app.engine.questions import OWN_ACCOUNT
 from app.engine.tables import Case, Correction, Freeze, LlmCall, Message, Step
 from app.portal.access import Db, SignedIn, Viewer
@@ -119,6 +120,7 @@ async def read_case(case_id: int, viewer: Inside, db: Db) -> dict:
         "messages": [_message(message, eyes) for message in messages] if everything else [],
         "payments": eyes.read(_payments(case, eyes)),
         "release": eyes.read(case.facts.get("release")),
+        "can_be_corrected": opposite_decision(case) is not None,
         "money": eyes.money_map(case, freezes),
         "freezes": eyes.freezes(freezes),
         "steps": [view for step in steps if (view := eyes.step(step))],

@@ -47,3 +47,13 @@ async def find_lessons(run: Run, case: Case, kind: CaseKind, banks: set[str], fe
             .order_by(Correction.id.desc())
         )
         return [row for row in rows if any(is_similar(features, known) for known in row.features["payments"])][:3]
+
+
+def opposite_decision(case: Case) -> str | None:
+    """What the decision should have been, if the one we made was wrong."""
+    if case.kind == CaseKind.RELEASE and "release" in case.facts:
+        return "keep_frozen" if case.facts["release"]["release"] else "release"
+    verdicts = {verdict["verdict"] for verdict in case.facts.get("verdicts", {}).values()}
+    if case.kind != CaseKind.THEFT or not verdicts - {"open"}:
+        return None
+    return "not_theft" if "theft" in verdicts else "theft"

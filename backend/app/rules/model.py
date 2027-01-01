@@ -65,6 +65,9 @@ class ActivityRange(BaseModel):
     monthly_received: int
     largest_payment: int | None = None
     until: date | None = None
+    paid_on_to: list[str] = Field(
+        [], description="It counts only if the money goes on to somebody whose name has one of these words."
+    )
 
 
 class RuleDocument(BaseModel):
@@ -116,6 +119,11 @@ class BankRules(BaseModel):
     def freeze_rule(self, basis: str) -> FreezeRule | None:
         return next((doc.freeze for doc in self.documents if doc.id == basis), None)
 
+    def rule_behind(self, basis: str) -> tuple[str, FreezeRule] | None:
+        """The rule that a freeze was placed under, or the one that has replaced it since."""
+        rules = [(doc.id, doc.freeze) for doc in self.documents if doc.freeze and basis in (doc.id, doc.replaces)]
+        return rules[0] if rules else None
+
     def everything_it_may_ask(self, amount: int) -> set[Evidence]:
         """All proof any of this bank's freeze rules could need, so we can collect it in advance."""
         rules = [doc.freeze for doc in self.documents if doc.freeze]
@@ -134,13 +142,14 @@ class BankRules(BaseModel):
         """The bank's own document about releases, if it has one."""
         return [doc.id for doc in self.documents if doc.release_needs is not None][:1]
 
-    def ordinary_range(self, account_type: str, on: date) -> ActivityRange | None:
-        for doc in self.documents:
-            for entry in doc.ordinary_activity:
-                same_type = entry.account_type.upper() == account_type.upper()
-                if same_type and (entry.until is None or on <= entry.until):
-                    return entry
-        return None
+    def ordinary_ranges(self, account_type: str, on: date) -> list[ActivityRange]:
+        """What the bank calls usual for such an account. Circulars come first."""
+        return [
+            entry
+            for doc in self.documents
+            for entry in doc.ordinary_activity
+            if entry.account_type.upper() == account_type.upper() and (entry.until is None or on <= entry.until)
+        ]
 
     def channel(self, moment: datetime) -> str | None:
         desks = [doc.night_desk for doc in self.documents if doc.night_desk]

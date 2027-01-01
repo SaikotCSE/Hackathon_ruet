@@ -12,6 +12,7 @@ from app.city.records import AccountRecord
 from app.engine.actions import ActionSender
 from app.engine.casefile import CaseFile
 from app.engine.closing import Outcome, close_case
+from app.engine.files import in_words, read_attachments
 from app.engine.reading import ACCOUNT_ID, amounts_in, find_ids
 from app.engine.signs import earlier_dealings
 from app.engine.tables import ActionStatus
@@ -61,7 +62,9 @@ class AccessCase:
 
     async def _account(self) -> AccountRecord | None:
         own = set(self.message.customer["accounts"])
-        for account_id in find_ids(ACCOUNT_ID, self.message.text):
+        # The id may stand only in a file that came with the message.
+        named = [*find_ids(ACCOUNT_ID, self.message.text), *(self.message.reading or {}).get("account_ids", [])]
+        for account_id in dict.fromkeys(named):
             if account_id not in own and (account := await self.run.records.account(account_id)):
                 await self.file.note_once(
                     StepKind.LOOKUP,
@@ -136,12 +139,16 @@ class AccessCase:
         recent = payments[-_RECENT:]
         activity = self.file.answer("RECENT_ACTIVITY")
         wrong = "The caller gave the code but couldn't correctly describe the account's recent activity."
-        if activity is None or not {p.amount for p in recent} & set(amounts_in(activity.text)):
+        if activity is None:
+            return wrong
+        files = (await read_attachments(self.file, activity.attachments)).values()
+        named = {*amounts_in(activity.text), *(amount for said in files for amount in said["amounts"])}
+        if not {p.amount for p in recent} & named:
             return wrong
         check = await compare_story(
             self.run.services.llm,
             [f"{taka(p.amount)} {'in' if p.target == account.id else 'out'} on {p.at:%d %B}" for p in recent],
-            [f"The caller describes the account's activity: {activity.text}"],
+            [f"The caller describes the account's activity: {activity.text}", *(in_words(said) for said in files)],
             Subject(self.run.session_id, self.case.id),
         )
         return None if check and check.match == Match.MATCHES else wrong

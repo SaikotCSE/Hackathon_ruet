@@ -6,7 +6,7 @@ import logging
 from sqlalchemy import select, update
 
 from app.city.client import CityError
-from app.engine.closing import language_of
+from app.engine.closing import Outcome, language_of
 from app.engine.questions import answer_question
 from app.engine.reading import Reading, Story, Topic, read_message, read_without_model
 from app.engine.run import Run
@@ -18,6 +18,8 @@ from app.llm.recorder import Subject
 
 log = logging.getLogger(__name__)
 
+# We found nothing to act on, and our reply says what would help.
+_OPEN_TO_PROOF = {Outcome.NOT_FOUND, Outcome.REJECTED, Outcome.NO_FREEZE, Outcome.RELEASE_REFUSED}
 _TOPIC_NAMES = {
     Topic.THEFT: "a theft report",
     Topic.RELEASE: "a request to release money",
@@ -112,7 +114,7 @@ class Intake:
                 .order_by(Case.closed_at.is_not(None), Case.id)
             )
             for case, other in rows:
-                if _same_matter(message, reading, case, other):
+                if _same_matter(message, reading, case, other) and not _begins_anew(message, reading, case, other):
                     return case
         return None
 
@@ -241,6 +243,11 @@ def _same_matter(message: Message, reading: Reading, case: Case, other: Message)
     known = {other.transfer_ref, *case.facts.get("refs", []), *(other.reading or {}).get("transfer_ids", [])} - {None}
     if refs & known:
         return True
+    if case.kind == CaseKind.ACCESS:
+        # Each account that somebody asks about needs a check of its own.
+        own = set(message.customer["accounts"]) | set(other.customer["accounts"])
+        asked = [set(read.get("account_ids", [])) - own for read in (reading.model_dump(), other.reading or {})]
+        return message.customer["id"] == other.customer["id"] and asked[0] == asked[1]
     if message.customer["id"] == other.customer["id"]:
         # The same person with another payment id reports another theft.
         return not (refs and known)
@@ -251,3 +258,15 @@ def _same_matter(message: Message, reading: Reading, case: Case, other: Message)
     return (reading.for_someone_else and same_name(reading.other_person or "", other.customer["name"])) or (
         bool(theirs.get("for_someone_else")) and same_name(theirs.get("other_person") or "", message.customer["name"])
     )
+
+
+def _begins_anew(message: Message, reading: Reading, case: Case, other: Message) -> bool:
+    """A closed case can't act any more. Where we had found nothing to act on, something new deserves a new case."""
+    if case.closed_at is None or case.outcome not in _OPEN_TO_PROOF:
+        return False
+    before = other.reading or {}
+    known = {other.transfer_ref, *case.facts.get("refs", []), *before.get("transfer_ids", [])}
+    names_another_payment = bool({message.transfer_ref, *reading.transfer_ids} - known - {None})
+    names_another_sum = reading.amount_total not in (None, before.get("amount_total"))
+    owner_writes_at_last = bool(before.get("for_someone_else")) and not reading.for_someone_else
+    return names_another_payment or names_another_sum or owner_writes_at_last or bool(message.attachments)

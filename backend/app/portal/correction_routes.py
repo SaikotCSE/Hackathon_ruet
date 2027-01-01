@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.city.tables import RunSession
-from app.engine.tables import Case, CaseKind, Correction, Freeze
+from app.engine.lessons import opposite_decision
+from app.engine.tables import Case, Correction, Freeze
 from app.portal.access import Db, Officer
 from app.portal.case_routes import server_name
 from app.portal.visibility import place_of
@@ -38,16 +39,6 @@ async def correct_decision(case_id: int, objection: Objection, officer: Officer,
         session.add(correction)
         await session.flush()
         return {"id": correction.id, "should_be": should_be}
-
-
-def opposite_decision(case: Case) -> str | None:
-    """What the decision should have been, if the one we made was wrong."""
-    if case.kind == CaseKind.RELEASE and "release" in case.facts:
-        return "keep_frozen" if case.facts["release"]["release"] else "release"
-    verdicts = {verdict["verdict"] for verdict in case.facts.get("verdicts", {}).values()}
-    if case.kind != CaseKind.THEFT or not verdicts - {"open"}:
-        return None
-    return "not_theft" if "theft" in verdicts else "theft"
 
 
 @router.get("/corrections")

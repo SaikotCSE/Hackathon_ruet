@@ -142,6 +142,7 @@ export interface CaseDetail extends CaseRow {
   messages: CustomerMessage[];
   payments: JudgedPayment[];
   release: { release: boolean; facts: string[]; because: string; unsure: string | null } | null;
+  can_be_corrected: boolean;
   money: Money | null;
   freezes: Freeze[];
   steps: Step[];

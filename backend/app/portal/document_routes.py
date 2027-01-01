@@ -36,7 +36,9 @@ async def list_documents(officer: Officer, db: Db, run: int | None = None) -> li
         )
     today = played.starts_at.date() if played and played.starts_at else date.today()
     in_force = {doc.id for doc in documents_in_force(officer.bank_id, today, withdrawn)}
-    rule_of = {doc.id: doc for doc in rules.documents}
+    # A circular can take over one section of a document that otherwise still counts.
+    now_counting = rules.for_bank(officer.bank_id, today).documents
+    rule_of = {doc.id: doc for doc in (*rules.documents, *now_counting)}
     rows = [
         _view(doc, _status(doc, in_force, today), rule_of.get(doc.id))
         for doc in library()

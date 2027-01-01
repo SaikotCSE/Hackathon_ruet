@@ -88,6 +88,8 @@ async def close_case(
         if error.code not in ("CASE_CLOSED", "RUN_FINISHED"):
             raise
     async with run.services.db.transaction() as session:
+        if for_customer_only:
+            await file.remember(session, closing={**texts, "caller": texts["on_record"]})
         await file.save(
             session,
             outcome=outcome,

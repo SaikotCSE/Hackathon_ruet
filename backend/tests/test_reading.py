@@ -1,12 +1,15 @@
 import pytest
 
 from app.engine.reading import (
+    ACCOUNT_ID,
+    TRANSFER_ID,
     AnswerReading,
     Language,
     Story,
     Topic,
     _by_script,
     _settled_story,
+    find_ids,
     largest_amount,
     read_without_model,
 )
@@ -30,6 +33,7 @@ def test_people_get_answers_in_the_script_they_wrote_in(text, read_as, expected)
     [
         ("85 hajar taka nai", 85_000),
         ("1,30,000 taka", 130_000),
+        ("about 30 thousand", 30_000),
         ("২ লাখ টাকা", 200_000),
         ("TX-1234567 from BC-1234", None),
         ("50 taka", None),
@@ -49,6 +53,11 @@ def test_amounts_are_read_the_way_people_write_them(text, amount):
 )
 def test_a_bad_purchase_is_a_quarrel_even_when_the_model_calls_it_a_trick(story, paid_knowingly, settled):
     assert _settled_story(AnswerReading(story=story, paid_knowingly=paid_knowingly, summary="")) == settled
+
+
+def test_ids_from_a_scan_are_found_in_any_spelling():
+    assert find_ids(TRANSFER_ID, " tx-1000001 ", "TX – ১০০০০০২", "no id") == ["TX-1000001", "TX-1000002"]
+    assert find_ids(ACCOUNT_ID, "from bc-0001 to NB - 0002") == ["BC-0001", "NB-0002"]
 
 
 def test_without_a_model_a_message_about_a_payment_still_opens_a_case():

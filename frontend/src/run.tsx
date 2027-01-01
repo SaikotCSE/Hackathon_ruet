@@ -6,8 +6,11 @@ import type { Run } from "./data";
 interface Chosen {
   runs: Run[];
   run: Run | null;
+  /** The run that we show when nobody has picked one. */
+  newest: Run | null;
   loading: boolean;
-  choose: (id: number) => void;
+  /** Null goes back to following the newest run. */
+  choose: (id: number | null) => void;
 }
 
 const RunContext = createContext<Chosen | null>(null);
@@ -22,13 +25,15 @@ export function RunProvider({ children }: { children: ReactNode }) {
     refetchInterval: 6_000,
   });
   const runs = query.data ?? [];
-  const run =
-    runs.find((one) => one.id === picked) ?? runs.find((one) => one.server === "Evaluator") ?? runs[0] ?? null;
-  const choose = (id: number) => {
-    sessionStorage.setItem(KEY, String(id));
-    setPicked(id);
+  const newest = runs.find((one) => one.server === "Evaluator") ?? runs[0] ?? null;
+  const run = runs.find((one) => one.id === picked) ?? newest;
+  const choose = (id: number | null) => {
+    sessionStorage.setItem(KEY, String(id ?? 0));
+    setPicked(id ?? 0);
   };
-  return <RunContext.Provider value={{ runs, run, loading: query.isPending, choose }}>{children}</RunContext.Provider>;
+  return (
+    <RunContext.Provider value={{ runs, run, newest, loading: query.isPending, choose }}>{children}</RunContext.Provider>
+  );
 }
 
 export function useRun(): Chosen {

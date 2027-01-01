@@ -3,7 +3,7 @@ import { useRun } from "../run";
 import { Badge } from "./ui";
 
 export function RunPicker() {
-  const { runs, run, choose } = useRun();
+  const { runs, run, newest, choose } = useRun();
   if (!run) return null;
   return (
     <div className="run-picker">
@@ -18,6 +18,7 @@ export function RunPicker() {
         </select>
       </label>
       {run.status === "ended" ? <Badge>Finished</Badge> : <Badge tone="info">Live</Badge>}
+      {newest && newest.id !== run.id && <button onClick={() => choose(null)}>Show the newest run</button>}
     </div>
   );
 }
