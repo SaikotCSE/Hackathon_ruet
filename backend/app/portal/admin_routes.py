@@ -12,8 +12,10 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
 
+from app.city.client import CityClient, CityError
 from app.city.tables import RunSession, RunStatus
 from app.db import utc_now
+from app.engine.run import Services
 from app.engine.tables import Action, ActionStatus, Case, Freeze, LlmCall, Message, Step
 from app.engine.timeline import StepKind
 from app.portal.access import Admin, Config, Db
@@ -170,6 +172,27 @@ async def _problems(session, run_id: int) -> list[dict]:
         add(action.finished_at, action.bank, action.case_id, what, reason)
     rows.sort(key=lambda row: row[0], reverse=True)
     return [row | {"at": at, "city_case_id": numbers.get(row["case_id"])} for at, row in rows]
+
+
+@router.post("/connection-check")
+async def check_connections(_: Admin, request: Request) -> list[dict]:
+    """Asks the city and every Gemini key for something tiny, with the settings this process runs with."""
+    services: Services = request.app.state.services
+    city, keys = await asyncio.gather(_check_city(services.city), services.llm.check_keys())
+    return [city] + [
+        {"name": f"Gemini key {number}", "works": error is None, "detail": str(error) if error else "answers"}
+        for number, error in enumerate(keys, start=1)
+    ]
+
+
+async def _check_city(city: CityClient) -> dict:
+    try:
+        works, detail = True, f"{await city.count_documents()} bank documents"
+    except CityError as error:
+        works, detail = False, error.code
+    except (ValueError, KeyError):
+        works, detail = False, "not the city's API"
+    return {"name": server_name(city.url), "works": works, "detail": detail}
 
 
 @router.post("/restart", status_code=status.HTTP_202_ACCEPTED)

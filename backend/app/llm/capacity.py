@@ -66,6 +66,9 @@ class KeyPool:
         self._today: dict[tuple[int, str], int] = defaultdict(int)
         self._daily_limit: dict[str, int] = {}
 
+    def __len__(self) -> int:
+        return len(self._keys)
+
     def secret(self, index: int) -> str:
         return self._keys[index]
 

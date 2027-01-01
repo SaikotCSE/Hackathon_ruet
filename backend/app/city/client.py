@@ -57,6 +57,10 @@ class CityClient:
     async def close(self) -> None:
         await self._http.aclose()
 
+    async def count_documents(self) -> int:
+        """Needs no run, so it shows whether the address and the key are right. Tried only once."""
+        return (await self._send("no run", "GET", "/v1/documents", params={"limit": 1})).json()["total"]
+
     # Runs
 
     async def connect_bank(self, run: str, bank: str, token: str) -> None:

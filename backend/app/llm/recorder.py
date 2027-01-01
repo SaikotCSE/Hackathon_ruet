@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from app.db import Database, utc_now
 from app.engine.tables import LlmCall
 from app.llm.capacity import seconds_until_daily_reset
-from app.llm.gemini import Prompt
+from app.llm.gemini import GeminiError, Prompt
 from app.llm.router import Call, GeminiRouter, NoModelAvailable, Pace
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,9 @@ class Llm:
             return None
         await self._record(purpose, answer.calls, subject)
         return answer.value
+
+    async def check_keys(self) -> list[GeminiError | None]:
+        return await self._router.check_keys()
 
     async def restore_usage(self) -> None:
         """Count the calls since the last daily reset, so a restart doesn't forget them."""

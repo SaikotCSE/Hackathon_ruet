@@ -63,8 +63,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with httpx.AsyncClient(http2=False, limits=httpx.Limits(max_connections=20)) as http:
         llm = Llm(GeminiRouter(http, settings.gemini_keys, settings.gemini_models), db)
         await llm.restore_usage()
-        engine = Engine(Services(db=db, city=city, llm=llm, http=http))
-        app.state.settings, app.state.db = settings, db
+        services = Services(db=db, city=city, llm=llm, http=http)
+        engine = Engine(services)
+        app.state.settings, app.state.db, app.state.services = settings, db, services
         app.state.engine, app.state.inbox = engine, engine.inbox
         await engine.resume()
         log.info("ready in %.1f s, commit %s", time.monotonic() - started, settings.render_git_commit[:7])

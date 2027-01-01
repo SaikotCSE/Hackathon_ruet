@@ -23,8 +23,8 @@ from app.llm.gemini import BadAnswer, GeminiError, KeyRejected, Prompt, QuotaExc
 log = logging.getLogger(__name__)
 
 _CANCELLED = "not needed"
-_RETEST = Prompt(instructions="Reply with the single word OK.", content="Ready?", max_output_tokens=256)
-_RETEST_TIMEOUT = 10.0
+_PING = Prompt(instructions="Reply with the single word OK.", content="Ready?", max_output_tokens=256)
+_PING_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -122,6 +122,10 @@ class GeminiRouter:
             await self._cancel(running, pace)
             _estimate_cancelled(calls)
 
+    async def check_keys(self) -> list[GeminiError | None]:
+        """What is wrong with each key, in order. Asks the last model, because decisions need its quota least."""
+        return await asyncio.gather(*(self._ping(self._models[-1], index) for index in range(len(self.keys))))
+
     def _next_attempt(self, tried: set[str], is_decision: bool) -> tuple[str, int] | None:
         """The best model we haven't tried. Falls back to reserved, then to skipped models."""
         untried = [model for model in self._models if model not in tried]
@@ -176,15 +180,21 @@ class GeminiRouter:
                 task.add_done_callback(self._retests.discard)
 
     async def _retest(self, model: str, key_index: int) -> None:
-        self.keys.used(key_index, model)
-        try:
-            await gemini.generate(self._http, self.keys.secret(key_index), model, _RETEST, _RETEST_TIMEOUT)
-        except GeminiError as error:
-            self.keys.record_error(key_index, model, error)
+        if error := await self._ping(model, key_index):
             log.info("gemini %s is still unavailable: %s", model, type(error).__name__)
         else:
             self._health[model].succeeded()
             log.info("gemini %s is answering again", model)
+
+    async def _ping(self, model: str, key_index: int) -> GeminiError | None:
+        """Asks for one word. Returns what went wrong, if anything did."""
+        self.keys.used(key_index, model)
+        try:
+            await gemini.generate(self._http, self.keys.secret(key_index), model, _PING, _PING_TIMEOUT)
+        except GeminiError as error:
+            self.keys.record_error(key_index, model, error)
+            return error
+        return None
 
 
 def _estimate_cancelled(calls: list[Call]) -> None:

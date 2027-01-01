@@ -147,3 +147,13 @@ def test_a_mistyped_key_is_retired_but_a_malformed_question_is_not():
     assert isinstance(error(400, "API_KEY_INVALID"), KeyRejected)
     assert isinstance(error(403), KeyRejected)
     assert isinstance(error(400), gemini.BadAnswer)
+
+
+async def test_every_key_is_checked_on_its_own(city):
+    refused = KeyRejected("PERMISSION_DENIED")
+    city.behaviour["light", "b"] = refused
+    gemini_router = router(keys=("a", "b", "c"))
+    assert await gemini_router.check_keys() == [None, refused, None]
+    assert sorted(city.made) == [("light", "a"), ("light", "b"), ("light", "c")], "decisions keep their quota"
+    await gemini_router.ask(PROMPT, Verdict, PACE)
+    assert city.made[-1][1] != "b", "a key that was refused isn't tried again"

@@ -17,6 +17,12 @@ interface Service {
   total_cost_usd: number;
 }
 
+interface Connection {
+  name: string;
+  works: boolean;
+  detail: string;
+}
+
 interface RunReport {
   banks: {
     id: string;
@@ -85,6 +91,7 @@ function ServiceCard() {
   });
   const [asking, setAsking] = useState(false);
   const restart = useMutation({ mutationFn: () => api("/api/admin/restart", { method: "POST" }) });
+  const check = useMutation({ mutationFn: () => api<Connection[]>("/api/admin/connection-check", { method: "POST" }) });
   if (service.isPending) return <Loading what="the service" />;
   const data = service.data;
   return (
@@ -110,7 +117,12 @@ function ServiceCard() {
             <button onClick={() => setAsking(false)}>Cancel</button>
           </div>
         ) : (
-          <button onClick={() => setAsking(true)}>Restart backend</button>
+          <div className="buttons">
+            <button onClick={() => check.mutate()} disabled={check.isPending}>
+              {check.isPending ? "Checking…" : "Check connections"}
+            </button>
+            <button onClick={() => setAsking(true)}>Restart backend</button>
+          </div>
         )
       }
     >
@@ -123,6 +135,19 @@ function ServiceCard() {
           <Figure label="Connected to" value={data.city} note={data.live_runs.length ? `Live: ${data.live_runs.join(", ")}` : "No live run"} />
           <Figure label="Memory" value={`${data.memory_mb} MB`} />
           <Figure label="LLM cost, all runs" value={dollars(data.total_cost_usd)} />
+        </div>
+      )}
+      {check.error && <Problem error={check.error} />}
+      {check.data && (
+        <div className="figures">
+          {check.data.map((connection) => (
+            <Figure
+              key={connection.name}
+              label={connection.name}
+              value={<Badge tone={connection.works ? "good" : "bad"}>{connection.works ? "Works" : "Doesn't work"}</Badge>}
+              note={connection.detail}
+            />
+          ))}
         </div>
       )}
     </Card>

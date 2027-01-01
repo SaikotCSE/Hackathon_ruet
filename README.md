@@ -23,6 +23,7 @@ submission form, not here. The free plan falls asleep without visitors, so the f
    money went, and **Step by step** is the whole story in city time.
 3. Sign in as an officer of the other bank and open the same case. It shows only what that bank needs.
 4. Sign in as the administrator. **Overview** shows health, failures in every bank and what the language model cost.
+   **Check connections** asks the city and every Gemini key for something tiny, and shows who answers.
 
 ## The four optional tasks, and how to check each
 
@@ -77,7 +78,8 @@ cd backend && ../.venv/bin/python scripts/play.py D1    # plays a problem and re
 1. In Render choose **New**, **Blueprint**, and this repository. [`render.yaml`](render.yaml) creates the web service, the
    static site and the database.
 2. Render asks for the values that aren't in the repository: the Byte City address and key, the Gemini keys and the
-   three logins. [`.env.example`](.env.example) explains each one.
+   three logins. [`.env.example`](.env.example) explains each one. Afterwards, **Check connections** on the
+   administrator's overview shows whether they are right.
 3. Let a free service such as cron-job.org open `/healthz` every 10 minutes, so that the service doesn't fall asleep.
 
 ## AI tools
