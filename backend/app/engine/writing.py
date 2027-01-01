@@ -62,6 +62,7 @@ _REPORT = """You write the report that ends a case at a bank's fraud desk. Its r
 - Say what was reported, what the records showed, what was done under which document, and how it ended.
 - If a fact starts with "Not sure", end with it. Otherwise don't mention doubts.
 - Name accounts, payments and documents by their ids, and write times as 23:05.
+- Say whose account it is only when a fact says so.
 - Use only the facts given. They are true. Don't add, guess or praise."""
 
 

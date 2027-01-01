@@ -251,7 +251,7 @@ class ReleaseCase:
             self.file,
             Outcome.RELEASE_REFUSED,
             amount=freeze["amount"],
-            reasons_for_bank=[*decision["facts"], decision["because"]],
+            reasons_for_bank=[_what_was_frozen(freeze), *decision["facts"], decision["because"], "The freeze stays."],
             evidence=[freeze["account_id"], *self._payment_id(), *self.file.statement_evidence()],
         )
 
@@ -270,7 +270,12 @@ class ReleaseCase:
                 self.file,
                 Outcome.RELEASED,
                 amount=freeze["amount"],
-                reasons_for_bank=[*decision["facts"], decision["because"]],
+                reasons_for_bank=[
+                    _what_was_frozen(freeze),
+                    *decision["facts"],
+                    decision["because"],
+                    f"{account.bank} released the money under {self._release_documents(account.bank)[0]}.",
+                ],
                 evidence=last.request["evidence"],
             )
             return None
@@ -350,3 +355,8 @@ def _regular_income(history, account_id: str, frozen: Payment) -> list[str]:
                 f"the last on {similar[-1].at:%d %B}."
             )
     return lines
+
+
+def _what_was_frozen(freeze: dict) -> str:
+    basis = f" under {freeze['basis']}" if freeze["basis"] else ""
+    return f"{taka(freeze['amount'])} in the caller's own account {freeze['account_id']} was frozen{basis}."

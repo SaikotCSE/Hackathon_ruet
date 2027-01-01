@@ -110,7 +110,16 @@ async def read_message(llm: Llm, text: str, pdfs: tuple[bytes, ...], subject: Su
         # Without files every id must be in the text, so an invented one can't start a search.
         reading.transfer_ids = find_ids(TRANSFER_ID, text)
         reading.account_ids = find_ids(ACCOUNT_ID, text)
+    reading.language = _by_script(text, reading.language)
     return reading
+
+
+def _by_script(text: str, read_as: Language) -> Language:
+    """People get answers in the script they wrote in. Only Banglish against English needs a model."""
+    bangla, latin = (len(re.findall(letters, text)) for letters in ("[\u0980-\u09ff]", "[A-Za-z]"))
+    if bangla > latin:
+        return Language.BANGLA
+    return Language.BANGLISH if read_as == Language.BANGLA else read_as
 
 
 async def read_file(llm: Llm, pdf: bytes, subject: Subject) -> FileReading | None:

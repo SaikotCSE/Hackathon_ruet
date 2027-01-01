@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.city.client import CityClient, CityError
 from app.city.clock import CityClock
@@ -18,6 +19,7 @@ from app.city.tables import Event, RunSession, RunStatus
 from app.db import utc_now
 from app.engine.actions import ActionSender
 from app.engine.casefile import CaseFile
+from app.engine.closing import close_unfinished
 from app.engine.identity import AccessCase
 from app.engine.intake import Intake
 from app.engine.release import ReleaseCase
@@ -32,6 +34,8 @@ log = logging.getLogger(__name__)
 
 _CATCH_UP_SECONDS = 20
 _RETRY_SECONDS = 3
+# After this many failures in a row we stop hoping and take the last resort.
+_TRIES = 4
 _LOOPS = {CaseKind.THEFT: TheftCase, CaseKind.RELEASE: ReleaseCase, CaseKind.ACCESS: AccessCase}
 
 
@@ -169,10 +173,26 @@ class RunWorker:
             if not waiting:
                 return run.status
             for event in waiting:
-                await self._handle(event, run)
+                await self._handle_or_give_up(event, run)
                 async with self._db.transaction() as session:
                     done = update(Event).where(Event.id == event.id).values(processed_at=utc_now())
                     await session.execute(done)
+
+    async def _handle_or_give_up(self, event: Event, run: RunSession) -> None:
+        """One event that we can't handle must not hold up all the events behind it."""
+        for _ in range(_TRIES):
+            try:
+                return await self._handle(event, run)
+            except Exception as error:
+                if _is_out_of_reach(error):
+                    raise
+                _log_problem(f"event {event.n} ({event.kind})", error)
+                await asyncio.sleep(_RETRY_SECONDS)
+        if self._run is None:
+            return
+        async with self._db.transaction() as session:
+            title = f"We couldn't handle event {event.n} ({event.kind.replace('_', ' ').lower()})"
+            add_step(session, self._run, StepKind.PROBLEM, title, f"{_TRIES} tries failed, so we went on without it.")
 
     async def _handle(self, event: Event, run: RunSession) -> None:
         payload = event.payload
@@ -304,13 +324,17 @@ class RunWorker:
             self._messages[message_row_id] = asyncio.create_task(self._message_loop(message_row_id))
 
     async def _message_loop(self, message_row_id: int) -> None:
-        while self._run.clock.now() < self._run.ends_at:
+        failures = 0
+        while self._run.now < self._run.ends_at:
             try:
-                case_id = await self._intake.handle(message_row_id)
-                self._wake_case(case_id)
+                if failures < _TRIES:
+                    self._wake_case(await self._intake.handle(message_row_id))
+                else:
+                    await self._intake.send_to_branch(message_row_id)
                 return
             except Exception as error:
                 _log_problem(f"message {message_row_id}", error)
+                failures += not _is_out_of_reach(error)
                 await asyncio.sleep(_RETRY_SECONDS)
 
     def _action_finished(self, case_id: int) -> None:
@@ -330,18 +354,23 @@ class RunWorker:
     async def _case_loop(self, case_id: int) -> None:
         """Repeat: take in new results, make one pass, wait for news or for the next look."""
         wake = self._case_wakes[case_id]
+        failures = 0
         while True:
             wake.clear()
             try:
+                if failures >= _TRIES and self._run.now >= self._run.closing_time:
+                    await close_unfinished(await CaseFile.load(self._run, case_id))
+                    return
                 look_again = await self._one_pass(case_id)
                 if look_again is None:
                     return
-                seconds = max(0.5, self._run.clock.seconds_until(look_again))
+                seconds, failures = max(0.5, self._run.clock.seconds_until(look_again)), 0
             except Exception as error:
                 _log_problem(f"case {case_id}", error)
-                if self._run.clock.now() >= self._run.ends_at:
+                if self._run.now >= self._run.ends_at:
                     return
                 seconds = _RETRY_SECONDS
+                failures += not _is_out_of_reach(error)
             try:
                 await asyncio.wait_for(wake.wait(), timeout=seconds)
             except TimeoutError:
@@ -387,6 +416,13 @@ class RunWorker:
                     session, self._run, StepKind.PROBLEM, "The run ended with this case still open", case_id=case.id
                 )
         log.info("run session %d ended", self._session_id)
+
+
+def _is_out_of_reach(error: Exception) -> bool:
+    """The database or the whole city is away. Nothing else would work either, so we wait."""
+    if isinstance(error, CityError):
+        return error.code in ("CITY_UNREACHABLE", "CITY_SILENT")
+    return isinstance(error, (OSError, InterfaceError, OperationalError))
 
 
 def _log_problem(what: str, error: Exception) -> None:

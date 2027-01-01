@@ -207,13 +207,7 @@ class _Drawing:
                 "key": f"n{len(self.nodes) + 1}",
                 "label": self._label(account_id),
                 "bank": None if account_id == "CASH" else bank,
-                "kind": "cash"
-                if account_id == "CASH"
-                else "reached"
-                if facts
-                else "source"
-                if account_id
-                else "unseen",
+                "kind": _kind(account_id, facts),
                 "arrived": facts["arrived"] if facts and open_book else None,
                 "remaining": facts["remaining"] if facts and open_book else None,
                 "frozen": sum(f.amount for f in live) if open_book else None,

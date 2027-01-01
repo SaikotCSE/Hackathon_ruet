@@ -9,7 +9,7 @@ from app.city.client import CityError
 from app.engine.casefile import CaseFile
 from app.engine.reading import Language
 from app.engine.signs import AccountCheck
-from app.engine.tables import Message
+from app.engine.tables import CaseKind, Message
 from app.engine.templates import ready_text
 from app.engine.timeline import StepKind, add_step, taka
 from app.engine.trace import SMALL_PAYMENT, Trace
@@ -68,7 +68,7 @@ async def close_case(
         amounts = {"stolen": taka(stolen), "frozen": taka(frozen), "amount": taka(amount)}
         texts = {"caller": _for_caller(file, outcome, amounts), "bank": report or " ".join(facts)}
         await file.remember(closing=texts)
-    about_relative = _writes_for_someone_else(first)
+    about_relative = _writes_for_someone_else(first) and outcome != Outcome.PRIVATE
     message = ready_text("RELATIVE", language_of(first)) if about_relative else texts["caller"]
     closing = {
         "outcome": _CITY_OUTCOME[outcome],
@@ -104,6 +104,35 @@ async def close_case(
     for other in file.messages[1:]:
         text = ready_text("RELATIVE", language_of(other)) if _writes_for_someone_else(other) else texts["caller"]
         await send_reply(file, other, text)
+
+
+async def close_unfinished(file: CaseFile) -> None:
+    """The last resort when a case keeps failing. It uses as little as possible, so it can't fail the same way."""
+    run, case, first = file.run, file.case, file.messages[0]
+    kept = sum(f.amount for f in file.freezes if f.status == "ACTIVE" and f.kind == "PERMANENT")
+    if case.kind == CaseKind.THEFT:
+        outcome = Outcome.PARTIAL if kept else Outcome.LOST
+    else:
+        outcome = Outcome.RELEASE_REFUSED if case.kind == CaseKind.RELEASE else Outcome.PRIVATE
+    report = f"Our system couldn't finish this case. {taka(kept)} is frozen. An officer should look at it now."
+    message = ready_text("SENT_TO_BRANCH", language_of(first))
+    closing = {
+        "outcome": _CITY_OUTCOME[outcome],
+        "message_to_caller": message,
+        "report_to_bank": report,
+        "evidence": [],
+    }
+    await run.services.city.close_case(run.run_id, case.city_case_id, closing)
+    async with run.services.db.transaction() as session:
+        await file.save(
+            session,
+            outcome=outcome,
+            closed_at=run.now,
+            message_to_caller=message,
+            report_to_bank=report,
+            unsure="Our system failed on this case, so its outcome says only what was frozen.",
+        )
+        add_step(session, run, StepKind.PROBLEM, "We couldn't finish this case", report, case_id=case.id)
 
 
 async def send_reply(file: CaseFile, message: Message, text: str) -> None:

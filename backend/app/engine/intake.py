@@ -52,6 +52,16 @@ class Intake:
                 return await self._open_case(message, reading, kind)
             return await self._join(message, reading, case)
 
+    async def send_to_branch(self, message_row_id: int) -> None:
+        """The last resort when a message keeps failing: people still get an answer, and the bank is told."""
+        async with self._db.transaction() as session:
+            message = await session.get_one(Message, message_row_id)
+            if message.replied_at is None:
+                title = "We couldn't work on a message, so its writer was sent to the branch"
+                add_step(session, self._run, StepKind.PROBLEM, title, about_bank=message.bank)
+        if message.replied_at is None:
+            await self._reply(message, ready_text("SENT_TO_BRANCH", language_of(message)), final=False)
+
     async def _read(self, message: Message) -> Reading:
         if message.reading is not None:
             return Reading.model_validate(message.reading)

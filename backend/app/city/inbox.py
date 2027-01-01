@@ -4,6 +4,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -23,6 +24,7 @@ class Inbox:
 
     async def store(self, event: dict) -> bool:
         """Returns False for an event we already have. Waking the worker twice is harmless."""
+        event = _storable(event)
         async with self._locks[event["run_id"]], self._db.transaction() as session:
             run = await self._run_of(session, event)
             row = insert(Event).values(
@@ -64,3 +66,14 @@ class Inbox:
             run.bank_tokens = {**run.bank_tokens, event["bank"]: event["token"]}
         await session.flush()
         return run
+
+
+def _storable(value: Any) -> Any:
+    """Postgres refuses NUL and broken characters. One of them in a message must not keep it from being read."""
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_storable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _storable(item) for key, item in value.items()}
+    return value

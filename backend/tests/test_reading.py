@@ -1,0 +1,36 @@
+import pytest
+
+from app.engine.reading import Language, Topic, _by_script, largest_amount, read_without_model
+
+
+@pytest.mark.parametrize(
+    ("text", "read_as", "expected"),
+    [
+        ("amar taka chole gese", Language.BANGLA, Language.BANGLISH),
+        ("amar taka chole gese", Language.BANGLISH, Language.BANGLISH),
+        ("My money is gone", Language.ENGLISH, Language.ENGLISH),
+        ("আমার টাকা চলে গেছে, TX-1000001", Language.ENGLISH, Language.BANGLA),
+    ],
+)
+def test_people_get_answers_in_the_script_they_wrote_in(text, read_as, expected):
+    assert _by_script(text, read_as) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "amount"),
+    [
+        ("85 hajar taka nai", 85_000),
+        ("1,30,000 taka", 130_000),
+        ("২ লাখ টাকা", 200_000),
+        ("TX-1234567 from BC-1234", None),
+        ("50 taka", None),
+    ],
+)
+def test_amounts_are_read_the_way_people_write_them(text, amount):
+    assert largest_amount(text) == amount
+
+
+def test_without_a_model_a_message_about_a_payment_still_opens_a_case():
+    assert read_without_model("bhai dekhen to ki holo", "TX-1000001").topic == Topic.THEFT
+    assert read_without_model("amar taka atke ache", None).topic == Topic.RELEASE
+    assert read_without_model("What are your hours?", None).topic == Topic.QUESTION

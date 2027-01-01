@@ -127,6 +127,14 @@ _TEXTS: dict[str, dict[Language, str]] = {
         "korun.",
         B: "আপনার ব্যাংকের নথিতে এটি পাইনি, আর আন্দাজে কিছু বলতে চাই না। শাখায় বা ব্যাংকের হেল্পলাইনে জিজ্ঞেস করুন।",
     },
+    "SENT_TO_BRANCH": {
+        E: "We have your message, but we couldn't check it ourselves. Please call your bank's helpline or go to a branch "
+        "now. If money is missing, ask them to block your account. Don't share any code or PIN with anyone.",
+        L: "Apnar message amra peyechi, kintu nijera check korte parini. Ekhoni bank er helpline e call korun ba branch e "
+        "jan. Taka hariye gele account block korte bolun. Karo sathe kono code ba PIN share korben na.",
+        B: "আপনার বার্তা আমরা পেয়েছি, কিন্তু নিজেরা যাচাই করতে পারিনি। এখনই ব্যাংকের হেল্পলাইনে ফোন করুন বা শাখায় যান। টাকা হারিয়ে "
+        "গেলে অ্যাকাউন্ট ব্লক করতে বলুন। কারও সঙ্গে কোনো কোড বা PIN শেয়ার করবেন না।",
+    },
     "NOTHING_TO_DO": {
         E: "Thank you for your message. There is nothing for us to do here. If money is missing or a payment looks wrong, "
         "write to us at any time.",
