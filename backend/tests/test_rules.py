@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from app.portal.document_routes import in_words
 from app.rules.model import Evidence, FreezeRule, Requirement, RuleBook, RuleDocument, issuers_with_authority
 
 KNOWLEDGE = Path(__file__).parents[1] / "knowledge"
@@ -84,3 +85,13 @@ def test_only_official_issuers_count():
     official = {doc["id"] for doc in issuers_with_authority(library, {"BCB", "DOEL", "NEON", "OHB", "SKY"})}
     assert "FC-02" not in official
     assert {"CN-01", "BC-M04"} <= official
+
+
+def test_an_officer_reads_the_rules_with_their_conditions(book):
+    """What the documents page says must not promise more than the code does."""
+    manual, fees, temporary = (
+        next(doc for doc in book.documents if doc.id == i) for i in ("BC-M04", "NB-C16", "NB-C14")
+    )
+    assert any("an approval above 100,000 Tk" in line for line in in_words(manual))
+    assert all("if the money goes on to a university or college" in line for line in in_words(fees))
+    assert any("A freeze lasts 30 minutes" in line for line in in_words(temporary))

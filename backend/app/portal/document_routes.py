@@ -72,11 +72,11 @@ def _view(doc: LibraryDocument, status: str, rule: RuleDocument | None) -> dict:
         "replaces": doc.replaces,
         "status": status,
         "text": doc.text,
-        "used_for": _in_words(rule) if rule and status != "replaced" else [],
+        "used_for": in_words(rule) if rule and status != "replaced" else [],
     }
 
 
-def _in_words(rule: RuleDocument) -> list[str]:
+def in_words(rule: RuleDocument) -> list[str]:
     """How the AI applies this document, so an officer can check it against the text."""
     lines = _freeze_in_words(rule.freeze) if rule.freeze else []
     if rule.release_needs:
@@ -86,8 +86,9 @@ def _in_words(rule: RuleDocument) -> list[str]:
         lines.append(f"From {desk.starts:%H:%M} to {desk.ends:%H:%M}, requests go through the night channel.")
     for usual in rule.ordinary_activity:
         until = f", until {usual.until:%d %B %Y}" if usual.until else ""
+        only_if = f", if the money goes on to a {' or '.join(usual.paid_on_to[:2])}" if usual.paid_on_to else ""
         kind = usual.account_type.lower()
-        lines.append(f"A {kind} account usually gets up to {usual.monthly_received:,} Tk a month{until}.")
+        lines.append(f"A {kind} account usually gets up to {usual.monthly_received:,} Tk a month{until}{only_if}.")
     return lines
 
 
